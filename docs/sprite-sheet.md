@@ -139,6 +139,8 @@ alignment and the frame count are the same before and after. Measured on that ru
 
 Read it as a quality dial, not a compression trick: 16–32 is what a pixel-art sheet wants, and a
 `generate_image`-style gradient portrait wants it off (the default `0` leaves the model's colours alone).
+It is a per-call argument **and** a panel default: 设置 → 出图默认值 → `颜色数上限（palette）`, so a model
+that says nothing inherits the cap and a call that passes `palette` overrides it for that run.
 
 **The grid is counted, not assumed.** Asked for a `4×2` sheet, qwen-image-3.5 answered **five figures per
 row** on a 2048×1024 canvas on one facing and four on the others. A 4-column slice then cut one figure plus

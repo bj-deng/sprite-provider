@@ -222,6 +222,7 @@ function sheetDefaults(args: SheetArgs, settings: SpriteSettings): {
   align: "bottom-centroid" | "bbox-center" | "none";
   normalize: "height" | "none";
   anchor: boolean;
+  palette: number;
   action?: ActionName;
 } {
   return {
@@ -232,6 +233,7 @@ function sheetDefaults(args: SheetArgs, settings: SpriteSettings): {
     align: args.align ?? settings.sheet.align,
     normalize: args.normalize ?? settings.sheet.normalize,
     anchor: args.anchor ?? settings.sheet.anchor,
+    palette: args.palette ?? settings.sheet.palette,
     ...(args.action !== undefined
       ? { action: args.action }
       : (settings.sheet.action as ActionName | "") !== ""
@@ -825,8 +827,8 @@ export function apply(ctx: Context, config: Config): void {
               type: "number",
               description:
                 "Cap colours in the whole run. Every drawn frame of every facing is mapped onto one palette derived " +
-                "from all of them, alpha untouched, so the facings keep the same shades. 16–32 suits pixel art; " +
-                "default 0, which keeps the model's gradients.",
+                "from all of them, alpha untouched, so the facings keep the same shades. 16–32 suits pixel art. " +
+                "Omitted, the panel's 颜色数上限 applies (default 0, which keeps the model's gradients).",
             },
           },
           required: ["prompt", "provider"],
@@ -970,7 +972,6 @@ export function apply(ctx: Context, config: Config): void {
               ...(args.engineJson === undefined ? {} : { engineJson: args.engineJson }),
               ...(args.harmonize === undefined ? {} : { harmonize: args.harmonize }),
               ...(args.repairOutliers === undefined ? {} : { repairOutliers: args.repairOutliers }),
-              ...(args.palette === undefined ? {} : { palette: args.palette }),
               ...(outputDirFor(args.outputDir, current) === undefined
                 ? {}
                 : { outputDir: outputDirFor(args.outputDir, current) }),

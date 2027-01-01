@@ -30,6 +30,8 @@ export interface SheetSettings {
   defringe: boolean;
   align: FrameAlign;
   normalize: "height" | "none";
+  /** Colour cap for the whole run. 0 keeps the model's gradients; 16–32 is what pixel art wants. */
+  palette: number;
 }
 
 /** Everything the settings page can edit. */
@@ -67,6 +69,8 @@ export function defaultSettings(): SpriteSettings {
       defringe: false,
       align: "bottom-centroid",
       normalize: "height",
+      // Off by default: a cap changes every pixel of every frame, so it is a choice, not a default.
+      palette: 0,
     },
   };
 }
@@ -171,6 +175,11 @@ export function resolveSettings(loaderConfig?: unknown, stored?: unknown): Sprit
     }
     if (present(sheet["normalize"])) {
       out.sheet.normalize = oneOf<"height" | "none">(sheet["normalize"], ["height", "none"], out.sheet.normalize);
+    }
+    if (present(sheet["palette"])) {
+      // 0 or 1 means "off" (a one-colour sheet is not a palette); above 256 the quantizer cannot follow.
+      const wanted = Math.round(num(sheet["palette"], out.sheet.palette));
+      out.sheet.palette = wanted < 2 ? 0 : Math.min(256, wanted);
     }
   };
   apply(loaderConfig);

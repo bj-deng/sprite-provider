@@ -620,7 +620,8 @@ async function main(): Promise<number> {
         name: "misgrid",
       },
       exec,
-    )) as { frames: string[]; warnings: string[]; atlas: string };
+    )) as { frames: string[]; warnings: string[]; atlas: string; palette: string };
+    check("palette: a call that asks for no cap leaves the colours alone", misgrid.palette === "", JSON.stringify(misgrid.palette));
     check("grid: a sheet drawn three across is sliced three across, not two",
       misgrid.frames.length === 6, String(misgrid.frames.length));
     check("grid: the disagreement is said out loud rather than silently reinterpreted",
@@ -673,16 +674,22 @@ async function main(): Promise<number> {
     const configRoute = conn.routes.get("POST /api/sprite-provider/config");
     const readRoute = conn.routes.get("GET /api/sprite-provider/config");
     const read = (await readRoute?.fetch({ method: "GET" })) as Response;
-    const readBody = (await read.json()) as { ok?: boolean; config?: { sheet?: { frames?: number } } };
+    const readBody = (await read.json()) as { ok?: boolean; config?: { sheet?: { frames?: number; palette?: number } } };
     check("routes: GET answers with settings", readBody.ok === true && readBody.config?.sheet?.frames === 8);
+    check("routes: GET answers with the palette too, default 0",
+      readBody.config?.sheet?.palette === 0, String(readBody.config?.sheet?.palette));
     const saved = (await configRoute?.fetch({
       method: "POST",
-      json: async () => ({ patch: { sheet: { frames: 6 } } }),
+      json: async () => ({ patch: { sheet: { frames: 6, palette: 24 } } }),
     })) as Response;
-    const savedBody = (await saved.json()) as { ok?: boolean; config?: { sheet?: { frames?: number } } };
+    const savedBody = (await saved.json()) as { ok?: boolean; config?: { sheet?: { frames?: number; palette?: number } } };
     check("routes: POST replies with the saved settings", savedBody.ok === true && savedBody.config?.sheet?.frames === 6);
-    const onDisk = JSON.parse(await readFile(routeFile, "utf8")) as { sheet?: { frames?: number } };
+    check("routes: a palette saved by the panel comes back as saved", savedBody.config?.sheet?.palette === 24,
+      String(savedBody.config?.sheet?.palette));
+    const onDisk = JSON.parse(await readFile(routeFile, "utf8")) as { sheet?: { frames?: number; palette?: number } };
     check("routes: POST wrote the file", onDisk.sheet?.frames === 6, JSON.stringify(onDisk));
+    check("routes: the palette is on disk, so a fresh process reads the same cap", onDisk.sheet?.palette === 24,
+      JSON.stringify(onDisk.sheet));
     // The page's "检测 CLI" button: an explicit command is resolved without spawning anything, so this
     // asserts the whole hop (route → locateCli → how it was found) on a machine with no Python.
     const stubPath = path.join(routeDir, "stub.mjs");
@@ -787,6 +794,11 @@ async function main(): Promise<number> {
       "panel: the save bar sticks to the viewport",
       /position:\s*"sticky"/.test(footerStyle) && /bottom:\s*"0"/.test(footerStyle),
     );
+    // The palette cap is a per-run default, so it belongs with the other sheet defaults and must be part
+    // of the patch — a field with no patch entry is a field the page cannot save.
+    check("panel: the sheet card offers the palette cap", /颜色数上限（palette）/.test(panel));
+    check("panel: the palette cap is sent on save, 0 included",
+      /palette:\s*Number\(draft\.sheet\.palette\)\s*\|\|\s*0/.test(panel));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

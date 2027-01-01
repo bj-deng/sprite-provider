@@ -49,6 +49,7 @@ async function main(): Promise<number> {
   check("default frameSize 128", bare.sheet.frameSize === 128, String(bare.sheet.frameSize));
   check("default action is empty (free-form)", bare.sheet.action === "", JSON.stringify(bare.sheet.action));
   check("default alphaFloor 16", bare.sheet.alphaFloor === 16, String(bare.sheet.alphaFloor));
+  check("default palette 0 (the model's own colours)", bare.sheet.palette === 0, String(bare.sheet.palette));
   check("default align bottom-centroid", bare.sheet.align === "bottom-centroid", bare.sheet.align);
   check("default timeout 0", bare.timeoutMs === 0, String(bare.timeoutMs));
 
@@ -90,6 +91,13 @@ async function main(): Promise<number> {
   check("unknown align falls back", badValues.sheet.align === "bottom-centroid", badValues.sheet.align);
   check("unknown normalize falls back", badValues.sheet.normalize === "height", badValues.sheet.normalize);
   check("non-numeric alphaFloor falls back to 16", badValues.sheet.alphaFloor === 16, String(badValues.sheet.alphaFloor));
+  // A cap of 1 is not a palette and 400 is beyond what the quantizer can answer: both become "off"/256.
+  const paletteEdge = resolveSettings(undefined, { sheet: { palette: 1 } });
+  check("palette: 1 is treated as off, not as a one-colour sheet", paletteEdge.sheet.palette === 0, String(paletteEdge.sheet.palette));
+  const paletteHigh = resolveSettings(undefined, { sheet: { palette: 400 } });
+  check("palette: above 256 is clamped to what a PNG can hold", paletteHigh.sheet.palette === 256, String(paletteHigh.sheet.palette));
+  const paletteOk = resolveSettings({ sheet: { palette: 24 } });
+  check("palette: a real cap is taken from the loader config", paletteOk.sheet.palette === 24, String(paletteOk.sheet.palette));
 
   // --- a missing file is not an error -------------------------------------------------------------
   const missing = await loadSettings({ providers: ["qwen"] });
@@ -106,6 +114,15 @@ async function main(): Promise<number> {
   check("second save keeps the earlier key", second.qwen.apiKey === "sk-first", second.qwen.apiKey);
   check("second save keeps the earlier frames", second.sheet.frames === 4, String(second.sheet.frames));
   check("second save adds the model", second.qwen.model === "qwen-image-3.5", second.qwen.model);
+
+  // A cap typed into the panel has to survive the same merge as every other sheet field.
+  await saveSettings({ sheet: { palette: 32 } });
+  const capped = await loadSettings({ providers: ["qwen"] });
+  check("save writes sheet.palette and keeps the rest of the sheet block", capped.sheet.palette === 32 && capped.sheet.frames === 4,
+    `palette ${capped.sheet.palette}, frames ${capped.sheet.frames}`);
+  await saveSettings({ sheet: { palette: 0 } });
+  const uncapped = await loadSettings({ providers: ["qwen"] });
+  check("0 written by the panel turns the cap back off", uncapped.sheet.palette === 0, String(uncapped.sheet.palette));
 
   await saveSettings({ qwen: { apiKey: "" } });
   const cleared = await loadSettings({ providers: ["qwen"] });

@@ -351,6 +351,7 @@ window.__ModuleLoader__.load({
               defringe: !!draft.sheet.defringe,
               align: draft.sheet.align,
               normalize: draft.sheet.normalize,
+              palette: Number(draft.sheet.palette) || 0,
             },
           };
           // A key box is only sent when something was typed: an empty box means "keep the saved one".
@@ -631,6 +632,16 @@ window.__ModuleLoader__.load({
                   style: S.input,
                   value: String(draft.sheet.alphaFloor),
                   onChange: (event) => edit((next) => (next.sheet.alphaFloor = event.target.value)),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "颜色数上限（palette）",
+                hint: "整批一套色板，透明不动；默认 0 不限制，像素风常填 24",
+                children: jsx("input", {
+                  style: S.input,
+                  value: String(draft.sheet.palette ?? 0),
+                  onChange: (event) => edit((next) => (next.sheet.palette = event.target.value)),
                 }),
               }),
             ],
