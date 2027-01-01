@@ -26,6 +26,7 @@ import sharp from "sharp";
 import { ProviderError, SERVER_DEFAULT_MODEL } from "../src/core/index.js";
 import { OPENAI_COMPAT_DEFAULT_BASE_URL } from "../src/core/config.js";
 import { loadOpenAICompatibleConfig } from "../src/core/config.js";
+import { DoubaoProvider } from "../src/core/providers/doubao.js";
 import { OpenAICompatibleProvider } from "../src/core/providers/openai-compatible.js";
 import { QwenProvider, TRANSPARENT_SENTENCE } from "../src/core/providers/qwen.js";
 
@@ -371,6 +372,77 @@ async function main(): Promise<number> {
     check("compat: missing key refused as missing-credential", compatRefused);
     check("compat: no request made without a key", compatAsked.length === beforeRefusal,
       String(compatAsked.length));
+
+    // ---- Doubao Seedream (Ark) ----------------------------------------------------------------
+    const doubaoEnv = { ARK_API_KEY: "ark-key", DOUBAO_IMAGE_BASE_URL: compatBase };
+    const doubao = new DoubaoProvider({ env: doubaoEnv });
+    const beforeDoubao = compatAsked.length;
+
+    const d0run = await doubao.generate({
+      provider: "doubao",
+      prompt: PROMPT,
+      transparent: true,
+      outputDir: compatOut,
+    });
+    const d0 = compatAsked[beforeDoubao];
+    check("doubao: endpoint path", d0?.url === "/v1/images/generations", d0?.url);
+    check("doubao: auth header", d0?.headers.authorization === "Bearer ark-key", String(d0?.headers.authorization));
+    check("doubao: default model", d0?.body["model"] === "doubao-seedream-5-5-261028", String(d0?.body["model"]));
+    check("doubao: watermark off", d0?.body["watermark"] === false, String(d0?.body["watermark"]));
+    check("doubao: background transparent", d0?.body["background"] === "transparent");
+    check("doubao: output_format png", d0?.body["output_format"] === "png", String(d0?.body["output_format"]));
+    check("doubao: never sends force_rgba", d0 !== undefined && !("force_rgba" in d0.body));
+    check("doubao: default size 1024x1024", d0?.body["size"] === "1024x1024", String(d0?.body["size"]));
+    check("doubao: alpha sentence reported",
+      (d0run.warnings ?? []).some((w) => w.includes("transparent-background sentence")),
+      JSON.stringify(d0run.warnings ?? []));
+
+    // A tier stays a tier: the service sizes itself, and the report must show what was asked.
+    const d1run = await doubao.generate({
+      provider: "doubao",
+      prompt: "一个红色药水图标，透明背景",
+      size: "2K",
+      outputDir: compatOut,
+    });
+    const d1 = compatAsked[beforeDoubao + 1];
+    check("doubao: tier sent as the tier", d1?.body["size"] === "2K", String(d1?.body["size"]));
+    check("doubao: no transparency fields without --transparent",
+      d1 !== undefined && !("background" in d1.body) && !("output_format" in d1.body),
+      JSON.stringify(Object.keys(d1?.body ?? {})));
+    check("doubao: still no watermark", d1?.body["watermark"] === false);
+
+    // Two references go as an array, a single one as a string.
+    const d2 = await doubao.generate({
+      provider: "doubao",
+      prompt: "把药水改成蓝色",
+      referenceImage: refFile,
+      outputDir: compatOut,
+    });
+    const d2asked = compatAsked[beforeDoubao + 2];
+    check("doubao: i2i sends image data url",
+      typeof d2asked?.body["image"] === "string" && String(d2asked.body["image"]).startsWith("data:image/png;base64,"));
+    check("doubao: i2i writes a file", d2.files.length === 1);
+
+    // A size outside Seedream's limits is refused before any request, naming the limit it broke.
+    const beforeRefusalSize = compatAsked.length;
+    let tooSmall = "";
+    try {
+      await doubao.generate({ provider: "doubao", prompt: PROMPT, size: "512x512", outputDir: compatOut });
+    } catch (err) {
+      tooSmall = (err as ProviderError).message;
+    }
+    check("doubao: a too-small size is refused", tooSmall.includes("921,600"), tooSmall);
+    check("doubao: nothing sent for a refused size", compatAsked.length === beforeRefusalSize,
+      String(compatAsked.length));
+
+    const noKey = new DoubaoProvider({ env: { DOUBAO_IMAGE_BASE_URL: compatBase } });
+    let doubaoRefused = false;
+    try {
+      await noKey.generate({ provider: "doubao", prompt: PROMPT, outputDir: compatOut });
+    } catch (err) {
+      doubaoRefused = err instanceof ProviderError && err.code === "missing-credential";
+    }
+    check("doubao: missing key refused as missing-credential", doubaoRefused);
 
     // The documented default root, when nothing says otherwise.
     const defaults = loadOpenAICompatibleConfig({ env: { OPENAI_COMPAT_API_KEY: "k" } });

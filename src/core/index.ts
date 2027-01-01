@@ -1,3 +1,4 @@
+import { DoubaoProvider, type DoubaoProviderOptions } from "./providers/doubao.js";
 import {
   OpenAICompatibleProvider,
   type OpenAICompatibleProviderOptions,
@@ -12,6 +13,7 @@ export * from "./config.js";
 export * as registry from "./registry.js";
 export { clear, has, list, register, resolve, tryResolve } from "./registry.js";
 export { QwenProvider } from "./providers/qwen.js";
+export { DOUBAO_NAME, DoubaoProvider, checkDoubaoSize } from "./providers/doubao.js";
 export {
   OPENAI_COMPATIBLE_NAME,
   OpenAICompatibleProvider,
@@ -22,13 +24,15 @@ export * from "./openai-shaped.js";
 export interface BootstrapOptions {
   /** Settings for the Qwen provider (a host's config panel fills these in). */
   qwen?: QwenProviderOptions;
+  /** Settings for the Doubao Seedream provider (Ark key, endpoint, model). */
+  doubao?: DoubaoProviderOptions;
   /** Settings for the generic OpenAI-compatible endpoint (endpoint, key, model, declarations). */
   openaiCompatible?: OpenAICompatibleProviderOptions;
   /**
-   * Providers to register. Default: qwen and openai-compatible. Registering a provider does not
+   * Providers to register. Default: qwen, doubao and openai-compatible. Registering a provider does not
    * call it, and registering does not require a key: a key is read at generate time.
    */
-  providers?: Array<"qwen" | "openai-compatible">;
+  providers?: Array<"qwen" | "doubao" | "openai-compatible">;
 }
 
 /**
@@ -36,8 +40,9 @@ export interface BootstrapOptions {
  * no key is required until something is actually generated.
  */
 export function bootstrap(options: BootstrapOptions = {}): void {
-  const wanted = options.providers ?? ["qwen", "openai-compatible"];
+  const wanted = options.providers ?? ["qwen", "doubao", "openai-compatible"];
   if (wanted.includes("qwen")) register(new QwenProvider(options.qwen));
+  if (wanted.includes("doubao")) register(new DoubaoProvider(options.doubao));
   if (wanted.includes("openai-compatible")) {
     register(new OpenAICompatibleProvider(options.openaiCompatible));
   }

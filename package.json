@@ -12,9 +12,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:qwen": "tsx scripts/verify-qwen.ts",
     "check:plumbing": "tsx scripts/check-plumbing.ts",
-    "verify:compat": "tsx scripts/verify-compat.ts"
+    "verify:compat": "tsx scripts/verify-compat.ts",
+    "check:dsh": "tsx scripts/check-dsh.ts"
   },
   "dependencies": {
+    "@deepseek-ai/cordis": "^4.3.0",
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.2",
     "sharp": "0.35.6"
   },
   "devDependencies": {

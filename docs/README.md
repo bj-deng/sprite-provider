@@ -62,6 +62,7 @@ grouping is derived from `sprite_gen/_modules.py`, the one taxonomy table.
 | Doc | Owns |
 |---|---|
 | [run-contract.md](run-contract.md) | The atlas pipeline's normative contract: stages, a flag against the file that holds the same key, the run-dir folder tree, curation-view display, atomic extract, concurrency scope |
+| [dsh-plugin.md](dsh-plugin.md) | The DeepSeek Harness plugin: `name` / `inject` / `Config` / `apply`, the config that carries `DASHSCOPE_API_KEY` / `ARK_API_KEY` / an OpenAI-compatible `baseUrl` + `apiKey` without ever hard-coding one, the `generate_image` and `list_image_providers` contracts, the 24 offline checks (`npm run check:dsh`), and the one thing they cannot prove — a real `pnpm dsh web --patch` tool list |
 | [architecture.md](architecture.md) | How the code is laid out: domains, stage ownership, the numeric SSoT, the cell model, extraction internals, runtime manifest |
 | [loop-comparison.md](loop-comparison.md) | Final loop artifact digests, comparable quality axes and explicit unknown verdicts |
 

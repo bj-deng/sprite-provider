@@ -36,7 +36,7 @@ The last row is the rule this whole layer keeps: `background: transparent` is a 
 
 ## TypeScript layer: the `openai-compatible` provider
 
-`src/core/providers/openai-compatible.ts`, registered by `bootstrap()` beside `qwen`. Unlike the vendors,
+`src/core/providers/openai-compatible.ts`, registered by `bootstrap()` beside `qwen` and `doubao`. Unlike the vendors,
 nothing about it is baked in — endpoint, key and model all come from configuration, and the three things
 a compatible server may or may not do are **declarations the host makes**, never assumptions:
 

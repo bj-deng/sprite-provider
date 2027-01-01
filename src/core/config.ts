@@ -284,3 +284,86 @@ export function openAICompatibleCapabilities(
     sendSeed: overrides.sendSeed ?? truthy(env["OPENAI_COMPAT_SEND_SEED"]),
   };
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * Doubao Seedream on Volcengine Ark.
+ *
+ * Same OpenAI shape as Qwen, opposite assumptions: this endpoint's transparency switch is
+ * `background: "transparent"` together with `output_format: "png"` (never `force_rgba`), it prints a
+ * "AI generated" watermark unless told not to, and its `size` speaks tiers as well as pixels.
+ * ------------------------------------------------------------------------------------------- */
+
+export interface DoubaoConfig {
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  timeoutMs?: number;
+  retries?: number;
+  source: ConfigSource;
+}
+
+/** The Beijing region's Ark root, from the task's spec. */
+export const DOUBAO_DEFAULT_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3";
+export const DOUBAO_DEFAULT_MODEL = "doubao-seedream-5-5-261028";
+
+export interface DoubaoConfigOverrides {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  timeoutMs?: number;
+  retries?: number;
+  apiKeyEnv?: string;
+  baseUrlEnv?: string;
+  modelEnv?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+/** Read the Doubao provider settings. Throws `missing-credential` when there is no key. */
+export function loadDoubaoConfig(overrides: DoubaoConfigOverrides = {}): DoubaoConfig {
+  const env = overrides.env ?? process.env;
+  const apiKeyEnv = overrides.apiKeyEnv ?? "ARK_API_KEY";
+  const baseUrlEnv = overrides.baseUrlEnv ?? "DOUBAO_IMAGE_BASE_URL";
+  const modelEnv = overrides.modelEnv ?? "DOUBAO_IMAGE_MODEL";
+
+  const [apiKey, keyFrom] = pick(overrides.apiKey, env[apiKeyEnv], undefined);
+  const [baseUrl, urlFrom] = pick(overrides.baseUrl, env[baseUrlEnv], DOUBAO_DEFAULT_BASE_URL);
+  const [model, modelFrom] = pick(overrides.model, env[modelEnv], DOUBAO_DEFAULT_MODEL);
+
+  if (!baseUrl) {
+    throw new ProviderError({
+      provider: "doubao",
+      code: "bad-request",
+      message: `doubao: baseUrl is empty; set ${baseUrlEnv} or pass baseUrl.`,
+    });
+  }
+  if (!apiKey) {
+    throw new ProviderError({
+      provider: "doubao",
+      code: "missing-credential",
+      message:
+        `doubao: no API key. Set ${apiKeyEnv} in the environment, or pass apiKey in the provider options ` +
+        `(a host's config panel does the same). The key, the model and ${baseUrlEnv} must belong to the same region. ` +
+        `Never hard-code it.`,
+    });
+  }
+  if (!model) {
+    throw new ProviderError({
+      provider: "doubao",
+      code: "bad-request",
+      message: `doubao: model is empty; set ${modelEnv} or pass model.`,
+    });
+  }
+
+  return {
+    apiKey,
+    baseUrl: baseUrl.replace(/\/+$/, "").replace(/\/images\/generations$/, ""),
+    model,
+    timeoutMs: overrides.timeoutMs,
+    retries: overrides.retries,
+    source: {
+      apiKey: keyFrom === "default" ? "missing" : keyFrom,
+      baseUrl: urlFrom,
+      model: modelFrom,
+    },
+  };
+}

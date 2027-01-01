@@ -1,0 +1,84 @@
+# The DSH plugin — `generate_image` as a DeepSeek Harness tool
+
+`src/hosts/dsh/index.ts` is a cordis plugin that puts the UniImage provider layer into the DeepSeek
+Harness. It is a **host**, and that is the whole point of it: it reads credentials from a DSH config and
+registers tools that call `src/core`. It never builds a vendor request, never calls `fetch`, and never
+imports a provider transport — so a new provider reaches DSH without touching this file.
+
+## Plugin shape
+
+| Export | Value |
+|---|---|
+| `name` | `uniimage-dsh` |
+| `inject` | `["tools"]` — `ctx.tools` must exist before a tool can be registered |
+| `Config` | a `@deepseek-ai/schemastery` schema, filling every default below |
+| `apply(ctx, config)` | registers the providers, then the two tools through `ctx.effect(() => ctx.tools.register(...))` |
+| default | the same four as an object, for a host that does not load named exports |
+
+Real signatures used here (`@deepseek-ai/dsh-tools@0.4.0-rc.2`, `@deepseek-ai/cordis@4.3.0`):
+`ctx.tools.register(defineTool({ name, description, parameters, output, execute }))` returning a disposer.
+The task's sketch called `resolveProvider(...)` and returned a string; the shipped API wants a canonical
+output value plus a `render`, which is what this plugin does.
+
+## Configuration
+
+```yaml
+- name: uniimage-dsh
+  config:
+    providers: [qwen, doubao, openai-compatible]
+    dashscopeApiKey: ""            # empty: DASHSCOPE_API_KEY from the environment
+    doubaoApiKey: ""               # empty: ARK_API_KEY
+    openaiCompatibleBaseUrl: http://127.0.0.1:7861/v1
+    openaiCompatibleApiKey: local  # empty: OPENAI_COMPAT_API_KEY
+    openaiCompatibleModel: ""      # empty: the body carries no `model`
+    outputDir: ""                  # empty: <cwd>/output
+    timeoutMs: 0                   # 0 keeps the provider's own timeout
+```
+
+Rules the config keeps:
+
+- **No key is ever written in the file or the repository.** A config field wins; an empty one falls back to
+  the vendor's own environment variable; a missing one is the provider's loud `missing-credential` **per
+  call**, never a silent fallback to another provider or another key. `dashscopeApiKey` / `doubaoApiKey` /
+  `openaiCompatibleApiKey` are declared `role("secret")`, so a config UI renders them masked.
+- **Registering is free.** No key is read at load time; a key is read when a call is made, so a plugin that
+  registers three providers and only uses one never fails on the other two.
+- **`providers` is a real choice**: an empty or unknown list is refused at load, not silently widened.
+
+## The two tools
+
+**`generate_image`** — parameters: `prompt` (required), `provider` (required, one of the three), `transparent`,
+`size`, `model`, `referenceImage`, `outputDir`. Returns a canonical object
+`{ files, provider, model, transparent, warnings }`; the model-facing render is one text block naming every
+file and stating whether the transparency was **measured** (the providers measure it — see
+`src/core/providers/openai-compatible.ts`).
+
+A failure is one line carrying the provider's own code, e.g.
+`generate_image failed — missing-credential: qwen: no API key. Set DASHSCOPE_API_KEY …`. The provider error
+reaches the model intact instead of being flattened into "something went wrong".
+
+**`list_image_providers`** — the registry's own capability table (name, transparency, image-to-image, seed,
+batch), so a model can pick a provider before it spends anything. It reads `resolve()`/`list()`, so it never
+drifts from what is actually registered.
+
+## Verification
+
+`npm run check:dsh` — 24 checks, no DSH process, no key, no network beyond loopback:
+
+| Group | What it pins |
+|---|---|
+| config | the schema fills the defaults; the three providers are the default; an unknown provider is refused |
+| registration | both tools register, `prompt`/`provider` are required, the provider enum is exactly the three, the registry holds all three |
+| a model call | `generate_image.execute(...)` against a loopback compatible endpoint writes a real RGBA PNG under the configured `outputDir`, with one HTTP request made |
+| render + list | the canonical value renders the file path and the measured transparency; `list_image_providers` returns the registry's capabilities |
+| refusals | a missing key fails with `missing-credential` and sends **no** request |
+| the boundary | the host source contains no `fetch(`, no vendor address and no provider-transport import |
+
+**What it does not prove:** that `pnpm dsh web --patch` lists `generate_image` in a real DSH's tool picker.
+That needs a DSH install, and this repository does not carry one; the checks above stop at the seam where
+the DSH tool pipeline takes over (argument validation, the `tools/execute` wrapper, session logging).
+
+## Adding a provider
+
+Write it in `src/core/providers/`, register it in `bootstrap()`, add its name to `PROVIDER_NAMES` here.
+Nothing else in the host changes — which is the reason this file has no vendor code in it.
