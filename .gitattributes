@@ -1,0 +1,4 @@
+# The built plugin bundle is committed and shipped byte for byte. Never rewrite its line endings:
+# a `github:` install clones the repo straight into a profile, so a checkout that munged the file
+# would change what the host loads.
+/dist/** -text

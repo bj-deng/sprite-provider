@@ -26,7 +26,12 @@ CLAUDE.md
 
 # build artifacts of an in-place release build (scripts/release_publish.py without --prebuilt)
 /build/
-/dist/
+# dist/ is the UniImage TypeScript bundle, which IS committed: a `github:` install clones the repo
+# and must carry the compiled plugin, because building it at install time would pull in sharp and
+# typescript and turn a 2-second install into a 30-second one. Everything else under dist/ stays out.
+/dist/*
+!/dist/hosts/
+!/dist/core/
 
 # ── UniImage TypeScript layer (added with src/, scripts/) ──
 node_modules/
