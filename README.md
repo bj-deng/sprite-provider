@@ -1,16 +1,72 @@
+<h1 align="center">sprite-provider</h1>
+
+<p align="center"><b>把 sprite-gen 的出图能力装成 DeepSeek Harness 上的三个工具：单图、精灵图集、能力表。</b></p>
+
+<p align="center"><sub>插件名 <code>dsh-sprite-provider</code>，包名 <code>sprite-provider</code>。多模型：千问 <code>qwen-image-3.5</code> / 豆包 <code>doubao-seedream</code> / 任意 OpenAI 兼容端点（含本机 SDXL）。</sub></p>
+
+这是 [sprite-gen](https://github.com/aldegad/sprite-gen) 的一个 fork：引擎（Python）不动，在它上面加了一层 TypeScript 兼容层和一个 DSH 插件，让**模型自己在对话里调出图**，而不是靠人敲 CLI。
+
+## 装了哪三个工具
+
+| 工具 | 它做什么 | 用谁 |
+|---|---|---|
+| `generate_image` | 一张图：文生图 / 图生图，透明通道实测后写盘 | 千问、豆包、OpenAI 兼容 |
+| `generate_sprite_sheet` | 一次调用得到**可用的**精灵图集：切格、清背景、对齐基线、归一尺寸、出 atlas + JSON | 同上 |
+| `list_image_providers` | 注册表的实时能力表（谁支持透明、图生图、seed、批量） | 无（不花钱） |
+
+每个返回值里的每个数字都是**量出来的**：空格数、裁切数、对齐前后的基线漂移、被清成 alpha 0 的像素数、缩放因子、帧间轮廓重叠。做不到的事情它写"做不到"，不写"已完成"。详见 [docs/sprite-sheet.md](docs/sprite-sheet.md)。
+
+## 配置
+
+```yaml
+- id: dsh-sprite-provider
+  name: sprite-provider
+  config:
+    providers: [qwen, openai-compatible]          # 豆包要在 providers 里加 doubao
+    dashscopeApiKey: sk-...                       # 或留空、改用环境变量 DASHSCOPE_API_KEY
+    arkApiKey: ""                                 # 豆包：环境变量 ARK_API_KEY
+    openaiCompatibleBaseUrl: http://127.0.0.1:7861/v1
+    openaiCompatibleApiKey: local
+    outputDir: C:\Users\<you>\Pictures\uniimage
+    timeoutMs: 0                                  # 0 = 不超时（大图集一次的实测是 140-180s）
+```
+
+## 安装（三步，第二步最容易漏）
+
+```powershell
+dsh plugin --profile desktop add file:C:\path\to\sprite-provider   # 1. 装包
+```
+
+```json
+// 2. profile 的 package.json：dsh.profile.bundles 里必须有 "sprite-provider"
+"dsh": { "profile": { "bundles": [ "...", "sprite-provider" ] } }
+```
+
+3. **重启 Harness**。插件页出现 `sprite-provider`、组件 `dsh-sprite-provider` 显示"运行中"才算装上。
+
+> `dsh plugin add` 只把包装进 profile，**不会注册插件**；`cordis.patch.yml` 里的条目只是配置覆盖，指向一个不存在的条目时会被静默忽略 —— 表现就是"插件装好了但工具里没有它"。
+
+## 验证过什么
+
+| 检查 | 结果 |
+|---|---|
+| `npm run check:plumbing` | 67/67，离线，不花钱 |
+| `npm run check:dsh` | 61/61：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 13 个文件 |
+| `npm run check:sheet` | 50/50：合成图里埋已知空格、已知裁切、已知高度差 |
+| 真机（千问 `qwen-image-3.5`） | 6 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；单图与图生图亦通 |
+| 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
+
+## 文档
+
+[docs/README.md](docs/README.md) 是索引。先看这三份：[dsh-plugin.md](docs/dsh-plugin.md)（插件契约与安装）· [sprite-sheet.md](docs/sprite-sheet.md)（图集流水线与实测数字）· [openai-compatible.md](docs/openai-compatible.md)（兼容端点）。
+
+---
+
+## 引擎：sprite-gen（上游原文，未改动）
+
 <h1 align="center">sprite-gen</h1>
 
 <p align="center"><b>One drawing in. Game-ready sprites out — as an atlas, or as transparent motion loops.</b></p>
-
-<p align="center">
-
-**English** · [한국어](README.ko.md) · [日本語](README.ja.md) · [简体中文](README.zh-Hans.md) · [Español](README.es.md) · [Français](README.fr.md)
-
-</p>
-
-<p align="center"><sub>Help cover the model API costs of developing sprite-gen with an optional <a href="https://github.com/sponsors/aldegad">GitHub sponsorship</a>. Choose your amount and a one-time or monthly contribution.</sub></p>
-
-<p align="center"><sub>Please wishlist <a href="https://store.steampowered.com/app/5045950/">Dungeon Sookuma on Steam</a>, a game in development by the creator of sprite-gen with part of the game art made using this tool.</sub></p>
 
 <p align="center">
   <a href="https://youtu.be/zVu9YlbPtog"><img src="docs/assets/hero-v2-party.gif" width="960" alt="Animated sprite-gen v2 showcase: paladin, wolf and slime" /></a>

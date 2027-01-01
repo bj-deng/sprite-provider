@@ -94,3 +94,30 @@ the DSH tool pipeline takes over (argument validation, the `tools/execute` wrapp
 
 Write it in `src/core/providers/`, register it in `bootstrap()`, add its name to `PROVIDER_NAMES` here.
 Nothing else in the host changes — which is the reason this file has no vendor code in it.
+
+## Installing it into a profile — and the step that is easy to miss
+
+`dsh plugin --profile <name> add file:<path>` **only installs the package**; it forwards its arguments to
+pnpm inside the profile directory and writes nothing into the loader. A package is loaded because its name
+is in that profile's `dsh.profile.bundles` in `package.json`:
+
+```json
+{
+  "dependencies": { "sprite-provider": "file:C:/path/to/sprite-provider" },
+  "dsh": { "profile": { "bundles": ["@deepseek-ai/dsh-base", "sprite-provider"] } }
+}
+```
+
+Only then does the composed tree contain an entry, and only then does a `cordis.patch.yml` patch targeting
+`id: dsh-sprite-provider` land on anything. Miss the bundles line and the install looks successful — the
+package is on disk, `import "sprite-provider"` works — while the app registers no tools at all and the
+plugin page never lists it. `dsh --profile <name> --dump-config` shows the composed tree for any profile
+except the one the Electron app owns; that output is where this is settled: an entry under
+`# == sprite-provider, patched by .../cordis.patch.yml`, or nothing.
+
+Two more things that bite in practice:
+
+- **Restart the app.** The tree is composed at startup; a running window keeps its old tool list.
+- **Do not run `dsh plugin add/remove` while the app is open.** Replacing `@img/sharp-win32-x64` fails with
+  `ERR_PNPM_ENOTEMPTY` because the running app holds the native `.node`, and pnpm can leave that package
+  without its `package.json`/`index.cjs` — `sharp` then refuses to load and every tool dies at import.
