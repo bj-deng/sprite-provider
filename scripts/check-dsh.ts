@@ -805,6 +805,20 @@ async function main(): Promise<number> {
     // "未设置 · 来源：环境变量" read as a contradiction. The line must name the variable instead.
     check("panel: an environment key is named, not called unset",
       /环境变量读取/.test(panel) && !/未设置 · 来源/.test(panel));
+    const entrySource = await readFile(new URL("../src/hosts/dsh/index.ts", import.meta.url), "utf8");
+    // "测试连接" answers one question — would a call work — and a call needs a key, so the verdict leads
+    // with whether a key was found and where from, before the endpoint gets a say.
+    check("panel: the test answers the key first",
+      /const keyOf = \(one: ProviderName\) => keyNote\(now, stored\(\), one\);/.test(entrySource)
+        && /Key 已读到（环境变量 \$\{env\}）/.test(entrySource)
+        && /读不到 Key：设置页没填、profile 没配、环境变量 \$\{env\} 也没有/.test(entrySource));
+    check("panel: every provider card reports its key, doubao included",
+      (entrySource.match(/keyOf\("(qwen|openai-compatible|doubao)"\)/g) ?? []).length === 3);
+    check("panel: a probe answer repaints the key line from the same read",
+      /config: publicSettings\(now, stored\(\)\)/.test(entrySource) && /answer\.config\.keySource/.test(panel));
+    const probeSource = await readFile(new URL("../src/core/probe.ts", import.meta.url), "utf8");
+    check("panel: an endpoint that takes no key is still tested",
+      /allowNoKey = false/.test(probeSource) && /未用 Key/.test(probeSource));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

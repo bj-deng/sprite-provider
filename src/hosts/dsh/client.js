@@ -389,7 +389,13 @@ window.__ModuleLoader__.load({
         setBusy("test-" + provider);
         setTested(null);
         try {
-          setTested(Object.assign({ slot: provider }, await testProvider(provider)));
+          const answer = await testProvider(provider);
+          // The answer carries the config it judged, key source included: the Key line in the card follows
+          // the same read, so a variable set a moment ago appears here without pressing 重新读取.
+          if (answer && answer.config) {
+            setDraft((one) => (one ? Object.assign({}, one, { keySource: answer.config.keySource }) : answer.config));
+          }
+          setTested(Object.assign({ slot: provider }, answer));
         } catch (err) {
           setTested({ ok: false, slot: provider, provider: provider, detail: err.message });
         } finally {

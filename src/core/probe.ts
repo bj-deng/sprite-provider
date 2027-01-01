@@ -19,13 +19,24 @@ export async function probeModels(
   apiKey: string | undefined,
   provider: string,
   model: string | undefined,
+  allowNoKey = false,
 ): Promise<ProbeAnswer> {
-  if (!apiKey) {
+  if (!apiKey && !allowNoKey) {
     return { ok: false, provider, status: 0, detail: "没有 Key。填一个，或设置对应的环境变量。" };
   }
   try {
-    const answer = await fetch(url, { headers: { authorization: `Bearer ${apiKey}` } });
+    const answer = await fetch(url, { headers: apiKey ? { authorization: `Bearer ${apiKey}` } : {} });
     const where = model ? `模型 ${model}` : "该端点自选模型";
+    if (!apiKey) {
+      return {
+        ok: answer.ok,
+        provider,
+        status: answer.status,
+        detail: answer.ok
+          ? `端点可用，未用 Key（${where}）。`
+          : `端点可达，但被拒：HTTP ${answer.status}。`,
+      };
+    }
     return {
       ok: answer.ok,
       provider,
