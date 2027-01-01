@@ -48,7 +48,9 @@
 
 包就是编译好的 `dist`，**运行时零依赖**：`gifenc`、PNG 编解码、配置默认值全在入口文件里（代码 200 KB）。因此安装只是把目录放进去，`pnpm` 只记一个 `+1`，实测 **1.6 秒**；不需要 `node_modules`，也不需要下载任何东西。
 
-新机器上最省事的是这一份文件：`npm pack` 出来的 `sprite-provider-0.8.0.tgz`（155 KB），在「包名或地址」里填它的绝对路径 `file:C:/…/sprite-provider-0.8.0.tgz` 即可——实测 `Packages: +1`、`Done in 1.3s`，15 个文件 540 KB 落地，不需要 node、不联网。给目录路径也行，两者都由 pnpm 落地成同样的包。
+新机器上最省事的是这一份文件：`npm pack` 出来的 `sprite-provider-0.8.1.tgz`（160 KB），在「包名或地址」里填它的绝对路径 `file:C:/…/sprite-provider-0.8.1.tgz` 即可——实测 `Packages: +1`、`Done in 1.3s`，15 个文件 557 KB 落地，不需要 node、不联网。给目录路径也行，两者都由 pnpm 落地成同样的包。
+
+> 0.8.1 不动运行时代码：把 `typecheck` 与七个离线检查搬进 GitHub Actions，并加一个守卫脚本（`npm run check:hygiene`）在本地与 CI 上问市场扫描的那两个问题。0.8.0 到 0.8.1 之间，插件在 DSH 里的行为一模一样。
 
 > 0.8.0 之前不是这样：那时依赖 `sharp`（30 MB 原生二进制）与 `@deepseek-ai/schemastery`，装一次要解析 37 个包、约 24 秒，还得让包自带 `node_modules` 才能在软链安装下活过重启。图片处理换成了自带的 PNG 编解码（`src/core/png.ts`），配置默认值换成了插件自己的 `withDefaults`，两个依赖一起消失，那些安装期的坑也就一起没了。
 
