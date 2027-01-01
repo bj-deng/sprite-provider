@@ -77,6 +77,17 @@
 
 [docs/README.md](docs/README.md) 是索引。先看这四份：[dsh-plugin.md](docs/dsh-plugin.md)（插件契约与安装）· [sprite-sheet.md](docs/sprite-sheet.md)（图集流水线与实测数字）· [openai-compatible.md](docs/openai-compatible.md)（兼容端点）· [sprite-gen-cli.md](docs/sprite-gen-cli.md)（可选的 Python CLI 后端）。
 
+## 跟随上游更新
+
+上游是 [aldegad/sprite-gen](https://github.com/aldegad/sprite-gen)（本仓库是它的 fork），分叉点是 `354ca26`。规则只有一条：**本地 `main` 只做上游镜像，自己的活一律在功能分支上**（现在是 `feat/qwen-doubao-image-providers`）。这样上游一动，`main` 永远能快进，冲突只在一次 merge 里出现。
+
+```bash
+npm run sync:upstream              # 只报告：上游多了哪些提交、其中哪些文件我也动过
+npm run sync:upstream -- --merge    # 快进 main，再把 main 合进当前分支，冲突就列出来
+```
+
+`upstream` 远端由脚本自己加（`https://github.com/aldegad/sprite-gen.git`）。合并之后照常 `npm run typecheck && npm run check:dsh && npm run build`，再同步 `dist` 到安装目录。上游改的若正好是 `src/core/sheet.ts`、`cli.ts`、`providers/openai-compatible.ts` 这几个被我们改过实现的地方，冲突是必然的——脚本会先把这批重叠文件列出来，看清楚再合。
+
 ---
 
 ## 引擎：sprite-gen（上游原文，未改动）

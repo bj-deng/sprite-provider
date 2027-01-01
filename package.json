@@ -28,7 +28,8 @@
     "verify:sheet": "tsx scripts/verify-sheet.ts",
     "verify:cli": "tsx scripts/verify-cli.ts",
     "check:settings": "tsx scripts/check-settings.ts",
-    "check:cli": "tsx scripts/check-cli.ts"
+    "check:cli": "tsx scripts/check-cli.ts",
+    "sync:upstream": "node scripts/sync-upstream.mjs"
   },
   "dependencies": {},
   "devDependencies": {
