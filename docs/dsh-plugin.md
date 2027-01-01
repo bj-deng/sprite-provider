@@ -157,9 +157,16 @@ Nothing else in the host changes — which is the reason this file has no vendor
 
 **The normal way is the plugin page:** 插件 → 添加插件 → 安装第三方插件, paste a local folder path (or an npm
 name, or a git URL), press 安装 → 立即启用. The installer copies the folder into the profile's `node_modules`
-and composes it; that is the whole procedure. It works because the shipped `dist` is self-contained: `gifenc`
-is compiled into `dist/hosts/dsh/index.js` (`scripts/bundle-dsh.mjs`), so the package needs no `node_modules`
-of its own, and `sharp` / `@deepseek-ai/schemastery` resolve from the profile root, which already has both.
+and composes it; that is the whole procedure.
+
+One caveat decides whether it survives a restart. A **local folder** is linked, not copied: the profile's
+`package.json` records `link:<path>`, and Node resolves a symlink to its real path — which sits outside the
+profile, where `@deepseek-ai/*` and `sharp` do not resolve. The install looks healthy until the app restarts,
+then the component reads 未运行 and the settings page is blank. So a linked install needs the package to carry
+its own `node_modules` with `sharp` (plus its `@img` binary) and `@deepseek-ai/schemastery`. What the bundle
+buys is everything else: `gifenc` and the rest of the pure-JS leaves are compiled into `dist/hosts/dsh/index.js`
+by `scripts/bundle-dsh.mjs`, so those never need to be resolved at runtime. An npm or git install installs the
+declared dependencies and has neither problem.
 
 The rest of this section is the manual path — what the installer does, and what to do when there is no plugin
 page to click (another profile, a headless box).

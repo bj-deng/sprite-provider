@@ -213,6 +213,13 @@ window.__ModuleLoader__.load({
       none: "未设置",
     };
 
+    // Same names the host reads when a slot is empty (`core/settings.ts` keySource).
+    const ENV_NAME = {
+      qwen: "DASHSCOPE_API_KEY",
+      doubao: "ARK_API_KEY",
+      "openai-compatible": "OPENAI_COMPAT_API_KEY",
+    };
+
     // A save reloads the plugin (the host re-registers the providers), and for a moment its route is
     // gone. The page must not answer that gap with "读不到设置" — it waits, and only then gives up.
     async function readConfigPatiently(tries) {
@@ -398,9 +405,12 @@ window.__ModuleLoader__.load({
         });
       const keyHint = (one) => {
         const stored = draft[one.slot] && draft[one.slot].apiKey;
-        const source = SOURCE_TEXT[(draft.keySource && draft.keySource[one.id]) || "none"];
-        if (stored) return "已保存 " + stored + " · 来源：" + source;
-        return "未设置 · 来源：" + source;
+        const source = (draft.keySource && draft.keySource[one.id]) || "none";
+        if (stored) return "已保存 " + stored + " · 来源：" + SOURCE_TEXT[source];
+        // A line reading "not set" while the source says environment variable is a contradiction: the
+        // file has none, the key comes from a variable. Name that variable, and say what to do with none.
+        if (source === "environment") return "从 " + ENV_NAME[one.id] + " 环境变量读取，文件里不存 Key";
+        return "未设置：在输入框填一个，或设 " + ENV_NAME[one.id];
       };
 
       // The answer to a card's button, rendered under that button. `slot` is which button asked.

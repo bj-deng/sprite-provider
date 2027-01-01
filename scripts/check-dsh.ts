@@ -802,6 +802,9 @@ async function main(): Promise<number> {
     check("panel: the sheet card offers the palette cap", /颜色数上限（palette）/.test(panel));
     check("panel: the palette cap is sent on save, 0 included",
       /palette:\s*Number\(draft\.sheet\.palette\)\s*\|\|\s*0/.test(panel));
+    // "未设置 · 来源：环境变量" read as a contradiction. The line must name the variable instead.
+    check("panel: an environment key is named, not called unset",
+      /环境变量读取/.test(panel) && !/未设置 · 来源/.test(panel));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

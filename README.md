@@ -44,7 +44,17 @@
 1. 插件页 → **添加插件** → **安装第三方插件**，在「包名或地址」里填**本地目录路径**（也接受 npm 包名或 Git 仓库地址），点**安装** → **立即启用**。
 2. 插件页出现 `sprite-provider`、组件 `dsh-sprite-provider` 运行中，工具里就有它了。
 
-包里带的是编译好的 `dist`：`gifenc` 已经编进入口文件，所以插件目录**不需要自己的 `node_modules`**；`sharp` 与 `@deepseek-ai/schemastery` 用 profile 里那份。整包 212 KB，装完即用，没有再要手动准备的依赖。
+包里带的是编译好的 `dist`：`gifenc` 与其他纯 JS 依赖都编进了入口文件（代码 212 KB）。
+
+`sharp`（原生二进制）和 `@deepseek-ai/schemastery` 无法编进产物，只能来自两处：**插件目录自带的 `node_modules`**，或 profile 的 `node_modules`。所以发布包**必须自带这两样**——原因见下。
+
+### 为什么本地目录安装必须自带 node_modules
+
+用「本地目录路径」安装时，安装器做的是**软链**：profile 的 `package.json` 里记成 `link:<路径>`。Node 解析软链时会回到真实路径，而真实路径在 profile 之外，**看不到 profile 的 `node_modules`**。表现很具体：装完当场能用（模块还在进程缓存里），重启后组件显示"未运行"、设置页一片空白。发布包里已经带了 `sharp`、`sharp` 的 `@img` 二进制和 `schemastery`，软链安装才成立。
+
+另外，安装器会重算整个 profile 的依赖图，**会把不在该 profile 依赖集合里的包清掉**（我们那次就被清掉了 profile 里的 `sharp`）。插件自带 `node_modules` 后不受这件事影响。
+
+走 npm 包名或 Git 仓库安装没有这个问题：那两种方式会让包管理器真装依赖。
 
 升级时先**卸载**再装 —— 同名插件已安装时安装器只提示"请卸载后重新安装"。卸载不会动 `~/.dsh/sprite-provider.config.json`，也不会动 profile patch 里的 `dsh-sprite-provider` 条目，所以 Key 与设置都还在。
 
@@ -61,7 +71,8 @@
 | `npm run check:cli` | 37/37：用 `node` 冒充解释器，断言参数是一个个数组元素（不过 shell）、退出码/超时/stderr 透传、目录 diff 与 alpha 实测、八个 provider 名与 `--provider=` 写法；本机有能 `import sprite_gen` 的 Python 时再跑一遍真实 `capabilities` |
 | 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；`palette: 24` 把 35,585 色压到 24 色且 alpha 不动；模型明明画了 5 列时按 5 列切（`regrid` 记名）；单图与图生图亦通 |
 | DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；会话里让模型自己调 `sprite_gen_cli gen --provider qwen` 出一条 1024×1024 立绘（40 秒）；设置页在 GUI 里改字段、点保存，`~/.dsh/sprite-provider.config.json` 真的写出来，Key 打码；「测试连接」「检测 CLI」的结果显示在各自卡片内 |
-| 一键安装 | 插件页卸载后，用「添加插件 → 本地目录路径」装回：进度条走完后 `~/.dsh/profiles/desktop/node_modules/sprite-provider` 里只有 `dist` + 几份文档，**没有 `node_modules`**，页面显示 `v0.7.2`、设置页照常渲染、Key 仍标着「来源：profile 配置」 |
+| 一键安装（本地目录 = 软链） | 卸载后用「添加插件 → 本地目录路径」装回：当场页面正常、`v0.7.2`、设置页照常渲染；**重启后**组件显示"未运行"、设置页空白 —— 因为软链的真实路径看不到 profile 的 `node_modules`，而安装器又把 profile 里的 `sharp` 清了。给插件目录补上自己的 `sharp` + `schemastery` 后重启即正常，页面按 `从 DASHSCOPE_API_KEY 环境变量读取，文件里不存 Key` 显示 Key 来源，「测试连接」回报 `✓ qwen：端点与 Key 都能用（模型 qwen-image-3.5）` |
+| Key 走环境变量 | `dashscopeApiKey: ""` + 用户级 `DASHSCOPE_API_KEY`：patch 文件里 `sk-ws-` 一处不剩；直接打 `GET /compatible-mode/v1/models` 返回 200；插件页按变量名回显来源；`~/.dsh/sprite-provider.config.json` 里不含 Key |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 
 ## 文档
