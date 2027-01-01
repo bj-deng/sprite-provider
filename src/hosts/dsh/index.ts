@@ -269,6 +269,8 @@ interface SheetArgs {
   gif?: boolean;
   report?: boolean;
   engineJson?: boolean;
+  harmonize?: boolean;
+  repairOutliers?: boolean;
 }
 
 /** The canonical value `generate_sprite_sheet` answers: files, plus what was measured about them. */
@@ -295,6 +297,10 @@ interface SheetValue {
   /** One entry per facing drawn (or `single`): what each one measured, and its preview. */
   directions: Array<{ direction: string; label: string; mirrored: boolean; frames: string[]; gif: string | null; closure: number }>;
   gifs: string[];
+  /** Set when every facing was normalized onto one ink height. */
+  batch: string;
+  /** Frames that did not measure like their own facing, written as "walk_3(narrow)". */
+  outlierFrames: string[];
   report: string;
   engineJson: string;
   /** Billed generation calls this sheet cost. */
@@ -738,6 +744,19 @@ export function apply(ctx: Context, config: Config): void {
               type: "boolean",
               description: "Write the TexturePacker/Phaser (JSON Hash) rect table. Default true.",
             },
+            harmonize: {
+              type: "boolean",
+              description:
+                "Normalize every facing onto the first drawn facing's ink height, so a four-way set is one character at " +
+                "one size instead of four sizes. Default true whenever more than one facing is drawn.",
+            },
+            repairOutliers: {
+              type: "boolean",
+              description:
+                "Replace a frame that measures as an outlier (a sliver drawn at the wrong angle, or another size) with " +
+                "the frame closest to the sheet's own median, and name every replacement in the report. Default false: " +
+                "the measurement is reported either way, pixels change only when asked.",
+            },
           },
           required: ["prompt", "provider"],
         },
@@ -789,6 +808,8 @@ export function apply(ctx: Context, config: Config): void {
                 },
               },
               gifs: { type: "array", items: { type: "string" } },
+              batch: { type: "string" },
+              outlierFrames: { type: "array", items: { type: "string" } },
               report: { type: "string" },
               engineJson: { type: "string" },
               calls: { type: "number" },
@@ -814,6 +835,8 @@ export function apply(ctx: Context, config: Config): void {
               "veilFraction",
               "directions",
               "gifs",
+              "batch",
+              "outlierFrames",
               "report",
               "engineJson",
               "calls",
@@ -836,6 +859,10 @@ export function apply(ctx: Context, config: Config): void {
                       .join(", ")} — ${value.calls} billed call(s)`,
                   ]
                 : []),
+              ...(value.batch === "" ? [] : [`  size: ${value.batch}`]),
+              ...(value.outlierFrames.length === 0
+                ? []
+                : [`  outlier frames: ${value.outlierFrames.join(", ")} — a sliver mid-cycle; set repairOutliers to hold a neighbour`]),
               ...(value.report !== "" ? [`  report: ${value.report}`] : []),
               ...(value.engineJson !== "" ? [`  engine JSON: ${value.engineJson}`] : []),
               ...value.gifs.map((file) => `  preview: ${file}`),
@@ -867,6 +894,8 @@ export function apply(ctx: Context, config: Config): void {
               ...(args.gif === undefined ? {} : { gif: args.gif }),
               ...(args.report === undefined ? {} : { report: args.report }),
               ...(args.engineJson === undefined ? {} : { engineJson: args.engineJson }),
+              ...(args.harmonize === undefined ? {} : { harmonize: args.harmonize }),
+              ...(args.repairOutliers === undefined ? {} : { repairOutliers: args.repairOutliers }),
               ...(outputDirFor(args.outputDir, current) === undefined
                 ? {}
                 : { outputDir: outputDirFor(args.outputDir, current) }),
@@ -901,6 +930,12 @@ export function apply(ctx: Context, config: Config): void {
                 closure: one.loop.closure,
               })),
               gifs: result.gifs,
+              batch: result.measurements.batch.harmonize
+                ? `${result.measurements.batch.targetHeight}px ink height on every facing, taken from ${result.measurements.batch.source ?? "the first facing"}`
+                : "",
+              outlierFrames: result.measurements.outliers.map((one) =>
+                one.direction === "single" ? `frame ${one.index}(${one.kind})` : `${one.direction}_${one.index}(${one.kind})`,
+              ),
               report: result.report ?? "",
               engineJson: result.engineJson ?? "",
               calls: result.measurements.calls,

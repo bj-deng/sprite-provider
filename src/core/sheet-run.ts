@@ -29,6 +29,7 @@ import {
   encodePng,
   flipHorizontal,
   frameConsistency,
+  frameOutliers,
   frameSpreadFacts,
   gridFor,
   inkMetrics,
@@ -45,6 +46,7 @@ import {
   type ComposedFrame,
   type Consistency,
   type FrameAlign,
+  type FrameOutlier,
   type Grid,
   type SheetLayout,
   type SheetSlice,
@@ -102,6 +104,17 @@ export interface SpriteSheetRequest {
   report?: boolean;
   /** Write the TexturePacker/Phaser rect table. Default true. */
   engineJson?: boolean;
+  /**
+   * Normalize every facing to the first drawn facing's height, so a four-way set reads as one character
+   * at one size instead of four sizes. Default true whenever more than one facing is drawn.
+   */
+  harmonize?: boolean;
+  /**
+   * Replace a frame that measures as an outlier (a sliver drawn at the wrong angle, say) with the frame
+   * closest to the sheet's own median, and name every replacement in the report. Default false: the
+   * measurement is reported either way, the pixels are only changed when asked.
+   */
+  repairOutliers?: boolean;
 }
 
 export interface SpriteSheetMeasurement {
@@ -135,6 +148,12 @@ export interface SpriteSheetMeasurement {
   };
   /** How the cycle closes and steps, per direction. */
   loops: Array<{ direction: string; closure: number; minStep: number; maxStep: number; repeats: string[] }>;
+  /** Frames that did not measure like their own facing. */
+  outliers: Array<{ direction: string; index: number; kind: string }>;
+  /** Frames that were replaced by a donor frame, one line each. */
+  repairs: string[];
+  /** Whether every facing was normalized onto one ink height, and which facing set it. */
+  batch: { harmonize: boolean; targetHeight: number | null; source: string | null };
   /** Billed generation calls this run made (anchor and each drawn direction count one). */
   calls: number;
 }
@@ -182,6 +201,20 @@ export interface SpriteSheetResult {
 
 const percent = (value: number): string => `${(value * 100).toFixed(value < 0.01 ? 2 : 1)}%`;
 
+/** One facing as the provider answered it, before any scaling decision is made. */
+interface RawSheet {
+  direction: string;
+  label: string;
+  provider: string;
+  model: string;
+  source: string;
+  prompt: string;
+  cleaned: Awaited<ReturnType<typeof cleanAlpha>>;
+  slice: SheetSlice;
+  spread: { baselineSpread: number; heightSpread: number; widthSpread: number };
+  warnings: string[];
+}
+
 interface DrawnSheet {
   direction: string;
   label: string;
@@ -198,6 +231,10 @@ interface DrawnSheet {
   frames: ComposedFrame[];
   consistency: Consistency;
   loop: ReturnType<typeof loopFacts>;
+  /** Frames that do not measure like the rest of this facing. */
+  outliers: FrameOutlier[];
+  /** Frames that were swapped for a donor frame, one human-readable line each. */
+  fixes: string[];
   warnings: string[];
   gif: string | null;
   framesDir: string;
@@ -260,8 +297,8 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
     ? planSheetSize(grid, frameSize, req.provider)
     : { size: req.size, width: 0, height: 0, cell: 0, note: `requested ${req.size}` };
 
-  /** Draw and repair one facing, or the single free-form sheet when `one` is null. */
-  const draw = async (one: DirectionName | null): Promise<DrawnSheet> => {
+  /** Ask for one facing and measure what came back: no scaling, no frames written yet. */
+  const drawRaw = async (one: DirectionName | null): Promise<RawSheet> => {
     const direction = one ?? "single";
     const label = one === null ? "图集" : DIRECTIONS[one].label;
     const facing = one === null ? undefined : DIRECTIONS[one].facing;
@@ -293,48 +330,95 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       ...(req.defringe === undefined ? {} : { defringe: req.defringe }),
     });
     const slice = sliceSheet(cleaned.image, grid);
-    const spread = frameSpreadFacts(slice);
-    const composed = composeFrames(cleaned.image, slice, { frameSize, margin, align, normalize });
-    const loop = loopFacts(composed.frames.filter((frame) => frame.box !== null).map((frame) => frame.image));
-
-    const framesDir = one === null ? framesRoot : path.join(framesRoot, direction);
-    await mkdir(framesDir, { recursive: true });
-    const frameFiles: string[] = [];
-    for (const frame of composed.frames) {
-      const name = one === null
-        ? `${stem}-f${String(frame.index).padStart(2, "0")}.png`
-        : `${stem}-${direction}-f${String(frame.index).padStart(2, "0")}.png`;
-      const file = path.join(framesDir, name);
-      await writeFile(file, await encodePng(frame.image));
-      frameFiles.push(file);
-    }
-
     return {
       direction,
       label,
       provider: generated.provider,
       model: generated.model,
-      mirrored: false,
       source,
       prompt,
       cleaned,
       slice,
-      spread,
+      spread: frameSpreadFacts(slice),
+      warnings: own,
+    };
+  };
+
+  /**
+   * Scale, place, and write one facing's frames. The height every facing is normalized toward is passed
+   * in, not derived here: that is the whole point of measuring the first facing before this runs.
+   */
+  const finish = async (raw: RawSheet, opts: { targetHeight?: number; repair?: boolean }): Promise<DrawnSheet> => {
+    const composed = composeFrames(raw.cleaned.image, raw.slice, {
+      frameSize,
+      margin,
+      align,
+      normalize,
+      ...(opts.targetHeight === undefined ? {} : { targetHeight: opts.targetHeight }),
+    });
+    const outliers = frameOutliers(composed.frames);
+    const fixLines = repairOutliers(composed.frames, outliers, opts.repair === true);
+
+    const framesDir = raw.direction === "single" ? framesRoot : path.join(framesRoot, raw.direction);
+    await mkdir(framesDir, { recursive: true });
+    const frameFiles: string[] = [];
+    for (const frame of composed.frames) {
+      const name = raw.direction === "single"
+        ? `${stem}-f${String(frame.index).padStart(2, "0")}.png`
+        : `${stem}-${raw.direction}-f${String(frame.index).padStart(2, "0")}.png`;
+      const file = path.join(framesDir, name);
+      await writeFile(file, await encodePng(frame.image));
+      frameFiles.push(file);
+    }
+
+    const drawnFrames = composed.frames.filter((frame) => frame.box !== null);
+    return {
+      direction: raw.direction,
+      label: raw.label,
+      provider: raw.provider,
+      model: raw.model,
+      mirrored: false,
+      source: raw.source,
+      prompt: raw.prompt,
+      cleaned: raw.cleaned,
+      slice: raw.slice,
+      spread: raw.spread,
       composed,
       frames: composed.frames,
-      consistency: frameConsistency(composed.frames.filter((frame) => frame.box !== null).map((frame) => frame.image)),
-      loop,
-      warnings: own,
+      consistency: frameConsistency(drawnFrames.map((frame) => frame.image)),
+      loop: loopFacts(drawnFrames.map((frame) => frame.image)),
+      outliers,
+      fixes: fixLines,
+      warnings: raw.warnings,
       gif: null,
       framesDir,
       frameFiles,
     };
   };
 
-  // --- what to draw, and what to flip -----------------------------------------------------
+  // --- what to draw ---------------------------------------------------------------------------
+  const raws: RawSheet[] = [];
+  for (const one of work.draw) raws.push(await drawRaw(one));
+  if (directions.length === 0) raws.push(await drawRaw(null));
+
+  // One battle set has to be one size. The first drawn facing says how tall the character is in this
+  // canvas, and every other facing is normalized to that same height, so four rows cannot come back as
+  // four sizes. A single sheet skips this: it has no sibling to match.
+  const firstRaw = raws[0];
+  if (firstRaw === undefined) throw new Error("sprite-sheet: nothing was drawn");
+  const natural = composeFrames(firstRaw.cleaned.image, firstRaw.slice, { frameSize, margin, align, normalize });
+  const heightsOfFirst = natural.frames
+    .filter((frame) => frame.box !== null)
+    .map((frame) => frame.box!.height)
+    .sort((a, b) => a - b);
+  const naturalHeight = heightsOfFirst[Math.floor(heightsOfFirst.length / 2)] ?? 0;
+  const harmonize = raws.length > 1 && req.harmonize !== false && naturalHeight > 0;
+  const targetHeight = harmonize ? naturalHeight : undefined;
+
   const sheets = new Map<string, DrawnSheet>();
-  for (const one of work.draw) sheets.set(one, await draw(one));
-  if (directions.length === 0) sheets.set("single", await draw(null));
+  for (const raw of raws) {
+    sheets.set(raw.direction, await finish(raw, { ...(targetHeight === undefined ? {} : { targetHeight }), repair: req.repairOutliers === true }));
+  }
   for (const pair of work.mirror) {
     const from = sheets.get(pair.from);
     if (from === undefined) continue;
@@ -352,6 +436,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       frameFiles.push(file);
     }
     const loop = loopFacts(mirroredFrames.filter((frame) => frame.box !== null).map((frame) => frame.image));
+    const mirroredOutliers = frameOutliers(mirroredFrames);
     sheets.set(pair.to, {
       direction: pair.to,
       label: DIRECTIONS[pair.to].label,
@@ -367,6 +452,8 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       frames: mirroredFrames,
       consistency: from.consistency,
       loop,
+      outliers: mirroredOutliers,
+      fixes: from.fixes,
       warnings: [],
       gif: null,
       framesDir,
@@ -473,7 +560,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       frameSize,
       rows: tags,
       app: "sprite-provider",
-      version: "0.4.0",
+      version: "0.5.0",
     });
     engineJsonFile = path.join(dir, `${stem}-phaser.json`);
     await writeFile(engineJsonFile, `${JSON.stringify(engine, null, 2)}\n`);
@@ -498,6 +585,9 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
         `${tag}mirrored from the ${work.mirror.find((pair) => pair.to === one.direction)?.from ?? "other"} facing ` +
           `instead of drawn: no extra call, and the silhouette matches by construction`,
       );
+      if (one.outliers.length > 0) {
+        warnings.push(`${tag}outliers: ${one.outliers.map((root) => `#${root.index} ${root.kind}`).join(", ")} — inherited from the facing it was mirrored from`);
+      }
       for (const [i, step] of one.loop.steps.entries()) {
         if (step < 0.25) {
           warnings.push(
@@ -556,6 +646,17 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
           `median (${one.composed.scales.map((value) => value.toFixed(2)).join(", ")})`,
       );
     }
+    if (one.outliers.length > 0) {
+      warnings.push(
+        `${tag}outliers: frame ${one.outliers.map((root) => root.index).join(", ")} did not measure like the rest of this ` +
+          `facing (` +
+          one.outliers
+            .map((root) => `#${root.index} ${root.width}x${root.height} vs ${root.medianWidth}x${root.medianHeight} ${root.kind}`)
+            .join("; ") +
+          `) — a sliver or another size reads as a different drawing mid-cycle; set repairOutliers to hold a neighbour frame instead`,
+      );
+    }
+    for (const fix of one.fixes) warnings.push(`${tag}repaired: ${fix}`);
     if (one.composed.scale !== 1) {
       warnings.push(`${tag}scale: every frame scaled by ${one.composed.scale.toFixed(3)} (nearest neighbour, kept on a pixel grid) to fit ${frameSize}px`);
     }
@@ -600,6 +701,8 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
     spreads: { baseline: one.spread.baselineSpread, height: one.spread.heightSpread, width: one.spread.widthSpread },
     consistency: one.consistency,
     loop: one.loop,
+    outliers: one.outliers,
+    fixes: one.fixes,
     warnings: one.warnings,
   }));
 
@@ -633,6 +736,9 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
         calls,
         files: [...files, reportFile],
         warnings,
+        harmonize: targetHeight === undefined || first === undefined
+          ? null
+          : { targetHeight, source: first.direction },
       }),
     );
     files.push(reportFile);
@@ -701,11 +807,63 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
         bodyMean: Number(first.consistency.bodyMean.toFixed(3)),
       },
       loops: loopSummary,
+      outliers: ordered.flatMap((one) =>
+        one.outliers.map((root) => ({ direction: one.direction, index: root.index, kind: root.kind })),
+      ),
+      repairs: ordered.flatMap((one) => one.fixes),
+      batch: {
+        harmonize: targetHeight !== undefined,
+        targetHeight: targetHeight ?? null,
+        source: targetHeight === undefined ? null : first.direction,
+      },
       calls,
     },
     warnings,
     files,
   };
+}
+
+
+/**
+ * Swap an outlier frame for the frame that measures closest to the sheet's own median, and say so.
+ *
+ * A walk cell that came back as a thin sliver is not fixable by scaling: it is another drawing. Holding
+ * the neighbouring pose for one frame is what a hand-animated walk does anyway, and it is the one repair
+ * that cannot invent pixels. Off by default — the measurement is reported either way, and a run that
+ * quietly replaced frames would make its own report a lie.
+ */
+function repairOutliers(frames: ComposedFrame[], outliers: FrameOutlier[], enabled: boolean): string[] {
+  if (!enabled || outliers.length === 0) return [];
+  const flagged = new Set(outliers.map((one) => one.index));
+  const candidates = frames.filter((frame) => frame.box !== null && !flagged.has(frame.index));
+  if (candidates.length === 0) return [];
+  const out: string[] = [];
+  for (const bad of outliers) {
+    const target = frames.find((frame) => frame.index === bad.index);
+    if (target === undefined || target.box === null) continue;
+    let best: ComposedFrame | null = null;
+    let bestCost = Number.POSITIVE_INFINITY;
+    for (const candidate of candidates) {
+      const box = candidate.box!;
+      const cost = Math.abs(box.height - bad.medianHeight) / Math.max(1, bad.medianHeight) +
+        Math.abs(box.width - bad.medianWidth) / Math.max(1, bad.medianWidth);
+      if (cost < bestCost) {
+        best = candidate;
+        bestCost = cost;
+      }
+    }
+    if (best === null) continue;
+    out.push(
+      `frame ${bad.index} was ${bad.width}x${bad.height} against the sheet's ${bad.medianWidth}x${bad.medianHeight} median ` +
+        `(${bad.kind}) — held frame ${best.index} instead`,
+    );
+    target.image = best.image;
+    target.box = { ...best.box! };
+    target.bottom = best.bottom;
+    target.anchor = best.anchor;
+    target.scaled = best.scaled;
+  }
+  return out;
 }
 
 /** Kept for callers that want the closure of one cycle without building a full run. */

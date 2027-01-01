@@ -8,7 +8,7 @@
  * Markdown on purpose: it opens in the harness, in Feishu, in a browser and in an editor, and it diffs
  * when the same character is drawn twice.
  */
-import type { Consistency, Grid, InkMetrics, LoopFacts } from "./sheet.js";
+import type { Consistency, FrameOutlier, Grid, InkMetrics, LoopFacts } from "./sheet.js";
 
 export interface ReportFrame {
   index: number;
@@ -29,6 +29,10 @@ export interface ReportDirection {
   spreads: { baseline: number; height: number; width: number };
   consistency: Consistency;
   loop: LoopFacts;
+  /** Frames that do not measure like the rest of this facing. */
+  outliers: FrameOutlier[];
+  /** Frames that were replaced by a donor frame, one line each. */
+  fixes: string[];
   warnings: string[];
 }
 
@@ -46,12 +50,30 @@ export interface ReportInput {
   calls: number;
   files: string[];
   warnings: string[];
+  /** Set when the batch forced every facing onto one ink height. */
+  harmonize: { targetHeight: number; source: string } | null;
 }
 
 const percent = (value: number): string => `${(value * 100).toFixed(value < 0.01 ? 2 : 1)}%`;
 
 /** A `4x2` grid as one cell of a table. */
 const gridText = (grid: Grid): string => `${grid.cols}×${grid.rows}（${grid.frames} 帧）`;
+
+const median = (values: number[]): number => {
+  const sorted = values.filter((value) => value > 0).sort((a, b) => a - b);
+  return sorted[Math.floor(sorted.length / 2)] ?? 0;
+};
+
+/** One facing's numbers as one row, for the cross-facing table. */
+function facingRow(direction: ReportDirection): string {
+  const frames = direction.frames.map((frame) => frame.metrics);
+  const height = median(frames.map((one) => one.height));
+  const width = median(frames.map((one) => one.width));
+  const coverage = median(frames.map((one) => Math.round(one.coverage * 1000)));
+  const outliers = direction.outliers.length === 0 ? "—" : direction.outliers.map((one) => `第 ${one.index} 帧`).join("、");
+  return `| ${direction.direction} | ${height === 0 ? "—" : String(height)} | ${width === 0 ? "—" : String(width)} | ` +
+    `${(coverage / 10).toFixed(1)}% | ${percent(direction.loop.closure)} | ${outliers} |`;
+}
 
 function frameTable(direction: ReportDirection): string[] {
   const lines = [
@@ -106,12 +128,39 @@ export function buildSheetReport(input: ReportInput): string {
           ? "，没有几乎重复的相邻帧"
           : `，几乎重复的相邻帧：${direction.loop.repeats.map((pair) => pair.join("-")).join("、")}`),
     );
+    if (direction.outliers.length > 0) {
+      lines.push(
+        "- 离群帧：" +
+          direction.outliers
+            .map(
+              (one) =>
+                `第 ${one.index} 帧 ${one.width}×${one.height}（本方向中位 ${one.medianWidth}×${one.medianHeight}，${one.kind}）`,
+            )
+            .join("；"),
+      );
+    }
+    for (const fix of direction.fixes) lines.push(`- 已修补：${fix}`);
     lines.push("", ...frameTable(direction), "");
     if (direction.warnings.length > 0) {
       lines.push("这一方向的问题：", "");
       for (const warning of direction.warnings) lines.push(`- ${warning}`);
       lines.push("");
     }
+  }
+
+  if (input.directions.length > 1) {
+    lines.push("## 跨方向一致性", "");
+    if (input.harmonize !== null) {
+      lines.push(
+        `- 四个方向统一归一身高：**${input.harmonize.targetHeight}px**（取自 ${input.harmonize.source} 方向），` +
+          `所以四行是同一个角色同一个大小；关掉 harmonize 时每个方向只会按自己的画布缩放。`,
+      );
+    } else {
+      lines.push("- 没有统一身高（harmonize 关掉了或只有一个方向），每行按自己的画布缩放，行与行之间可能大小不一。");
+    }
+    lines.push("", "| 方向 | 帧高中位 | 帧宽中位 | 覆盖率中位 | 首尾闭合 | 离群帧 |", "| --- | --- | --- | --- | --- | --- |");
+    for (const direction of input.directions) lines.push(facingRow(direction));
+    lines.push("");
   }
 
   if (input.warnings.length > 0) {

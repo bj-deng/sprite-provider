@@ -62,6 +62,13 @@ export interface ComposeOptions {
    * one factor for every frame, which is right when the sizes are already consistent.
    */
   normalize?: "none" | "height";
+  /**
+   * The ink height, in export pixels, this sheet's frames are normalized toward. Left out, a sheet is
+   * scaled to fit its own canvas, which is right for one sheet and wrong for four: each facing would
+   * arrive at its own size and the four rows of one character would be four different characters. A
+   * four-way run measures the first facing and passes that height to the rest.
+   */
+  targetHeight?: number;
 }
 
 /** One frame's measurements, in sheet pixels, before any scaling. */
@@ -451,6 +458,8 @@ export interface ComposedFrame {
 export interface ComposeResult {
   /** The one factor derived from the biggest frame; per-frame factors are `scales`. */
   scale: number;
+  /** The ink height every frame was normalized toward, when the caller passed one. */
+  targetHeight: number | null;
   /** The factor each frame was actually drawn at (equal to `scale` unless `normalize: "height"`). */
   scales: number[];
   frameSize: number;
@@ -485,12 +494,18 @@ export function composeFrames(
   const widths = usable.map((one) => one.box!.width).sort((a, b) => a - b);
   const medianHeight = heights.length === 0 ? 0 : heights[Math.floor(heights.length / 2)] ?? 0;
   const medianWidth = widths.length === 0 ? 0 : widths[Math.floor(widths.length / 2)] ?? 0;
+  const target = opts.targetHeight !== undefined && opts.targetHeight > 0 ? opts.targetHeight : 0;
   const normalize = opts.normalize === "height" && medianHeight > 0;
   const base = normalize
     ? Math.max(1, Math.max(medianHeight, medianWidth) * 1.15)
     : Math.max(1, Math.max(maxWidth, maxHeight));
   const raw = Math.min(1, (frameSize - 2 * margin) / base);
-  const scale = snapScale(raw);
+  // With a target height the batch already decided how tall the character is, in canvas pixels, so the
+  // factor comes from that instead of from this sheet's own canvas: (target / own median) puts the
+  // median frame exactly on the target, and the per-frame clamp below keeps a crouch crouching.
+  const scale = target > 0 && normalize
+    ? Number((target / Math.max(1, medianHeight)).toFixed(4))
+    : snapScale(raw);
 
   const frames: ComposedFrame[] = [];
   const overflow: number[] = [];
@@ -556,7 +571,7 @@ export function composeFrames(
       scaled: factor !== 1,
     });
   }
-  return { scale, scales, frameSize, margin, frames, overflow };
+  return { scale, targetHeight: target > 0 && normalize ? target : null, scales, frameSize, margin, frames, overflow };
 }
 
 /** Horizontal centroid of the ink in a frame's lowest rows: the foot it stands on. */
@@ -868,6 +883,53 @@ export function inkMetrics(frame: Decoded): InkMetrics {
     foot: count === 0 ? -1 : Number((sum / count).toFixed(2)),
     coverage: Number((ink / (width * height)).toFixed(4)),
   };
+}
+
+/** One frame that does not measure like the rest of its sheet. */
+export interface FrameOutlier {
+  /** 1-based frame number, the way the report and the pose list count. */
+  index: number;
+  /** `narrow` (a sliver drawn at another angle), `tall` / `short` (another size), or `both`. */
+  kind: "narrow" | "tall" | "short" | "both";
+  height: number;
+  width: number;
+  medianHeight: number;
+  medianWidth: number;
+}
+
+/**
+ * The frames that break a sheet's own normal: a walk cell drawn as a thin sliver reads as another
+ * character mid-cycle, and it is the one defect a per-frame measurement catches that a whole-sheet
+ * average hides. Tolerances are relative to the sheet's own medians, so a wide pose (arms out) is not
+ * an outlier on a wide character.
+ */
+export function frameOutliers(
+  frames: ComposedFrame[],
+  opts: { widthTolerance?: number; heightTolerance?: number; minWidth?: number } = {},
+): FrameOutlier[] {
+  const widthTolerance = opts.widthTolerance ?? 0.22;
+  const heightTolerance = opts.heightTolerance ?? 0.12;
+  const minWidth = opts.minWidth ?? 8;
+  const drawn = frames.filter((frame) => frame.box !== null);
+  if (drawn.length < 3) return [];
+  const median = (values: number[]): number => {
+    const sorted = [...values].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length / 2)] ?? 0;
+  };
+  const medianHeight = median(drawn.map((frame) => frame.box!.height));
+  const medianWidth = median(drawn.map((frame) => frame.box!.width));
+  if (medianHeight === 0 || medianWidth === 0) return [];
+  const out: FrameOutlier[] = [];
+  for (const frame of drawn) {
+    const { width, height } = frame.box!;
+    const narrow = width < medianWidth * (1 - widthTolerance) && width >= minWidth;
+    const tall = height > medianHeight * (1 + heightTolerance);
+    const short = height < medianHeight * (1 - heightTolerance);
+    if (!narrow && !tall && !short) continue;
+    const kind = narrow && (tall || short) ? "both" : narrow ? "narrow" : tall ? "tall" : "short";
+    out.push({ index: frame.index, kind, height, width, medianHeight, medianWidth });
+  }
+  return out;
 }
 
 /** Whether a cycle closes: the last frame has to read as the frame before the first. */

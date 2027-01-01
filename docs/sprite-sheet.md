@@ -94,6 +94,36 @@ Measured on the live endpoint, 2027-01-01, `--frames 8 --frameSize 128 --action 
 (mirrored) / 84%. The four rows of the atlas are visibly a front view, a left profile, its mirror, and a
 back view — the facing line is what did that, not luck.
 
+## One set, one size: `harmonize`, and the frames that measure as outliers
+
+Two numbers turned out to matter more than any prompt tweak once four facings are drawn:
+
+**`harmonize` (on by default for multi-facing runs).** Each facing comes back from the model at its own
+size — measured across runs, the front view landed 109px tall, the profile 101px, the back view 93px, all
+against a 512px cell. Normalizing each facing to *its own* median keeps every facing internally consistent
+and leaves the set looking like four different characters. So the run now measures the first drawn facing,
+takes its median ink height in export pixels (e.g. 101px in a 128px canvas), and composes **every** facing
+toward that same height: `composeFrames(..., { targetHeight })`. Turn it off with `harmonize: false` when
+the facings really are different sizes on purpose.
+
+**Outlier frames.** Inside one facing, a cell drawn as a thin sliver is not a scaling problem — it is
+another drawing, and a `walk` row with one profile cell in it flickers mid-cycle. `frameOutliers()` compares
+each frame's ink `width`/`height` against the facing's own medians (`width < 78%` → `narrow`,
+`height` out by more than 12% → `tall`/`short`), and the run reports them by number, with both sizes:
+
+```
+- 离群帧：第 3 帧 42×100（本方向中位 58×100，narrow）；第 7 帧 45×100（本方向中位 58×100，narrow）
+```
+
+`repairOutliers: true` then swaps a flagged frame for the frame closest to those medians (a held frame,
+which is what a hand-animated walk does anyway — no pixels are invented) and writes every replacement into
+the report. It is off by default: the measurement is reported either way, and a run that silently replaced
+frames would make its own report a lie.
+
+The report gains a **`## 跨方向一致性`** table so the set can be checked at a glance — median frame height,
+median width, median coverage, closure and flagged frames, one row per facing — which is where a 109px row
+next to a 93px row is obvious instead of a feeling.
+
 ## The loop numbers
 
 A cycle is judged by three measured things, all reported per facing:
@@ -149,11 +179,13 @@ Every run landed 8/8 cells with art, none clipped, and one ground line after ali
 character identical across cells — in the contact sheets the anchored run is the same helmeted knight
 with a plume in all eight cells, while the text-only runs drift in helmet shape and body proportion.
 `2048x1024` also answered `HTTP 503` twice in a row at one point; the request retried and the sheet
-arrived, which is why the HTTP default is two retries with 0.7s/2.1s backoff.
+arrived, which is why the HTTP default is three retries with 1s/4s/12s backoff — a 0.7s/2.1s window was
+measured to be too short: two four-way runs in a row died on the second facing and the same request would
+have cleared inside a minute.
 
 ## Offline check
 
-`npm run check:sheet` — 83 checks, no key, no network. Synthetic sheets are drawn here with known
+`npm run check:sheet` — 93 checks, no key, no network. Synthetic sheets are drawn here with known
 rectangles: the veil at alpha 5, one cell knowingly empty, one figure knowingly wider than its cell,
 frames knowingly 33% apart in height; plus an asymmetric mark to prove the mirror flips the right way, a
 two-row stack to prove the atlas bands, and a GIF that has to come out as real GIF89a bytes. The pipeline has to find all of it, floor the veil, align the

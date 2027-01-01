@@ -25,6 +25,7 @@ import {
   buildSheetPrompt,
   cleanAlpha,
   composeFrames,
+  frameOutliers,
   contactSheet,
   decodePng,
   encodePng,
@@ -269,6 +270,76 @@ async function main(): Promise<number> {
       even.scales.length === 3 && new Set(even.scales).size === 3, even.scales.join(", "));
     check("normalize: the ground line still holds", new Set(even.frames.map((one) => one.bottom)).size === 1);
 
+    // --- cross-facing height (harmonize) -------------------------------------------------
+    const tall = synthSheet({
+      size: 306,
+      grid: { cols: 3, rows: 1 },
+      figures: [
+        [20, 60, 120, 10],
+        [20, 60, 120, 10],
+        [20, 60, 120, 10],
+      ],
+      veil: 5,
+    });
+    const cleanTall = cleanAlpha(tall, { floor: 16 });
+    const slicedTall = sliceSheet(cleanTall.image, { cols: 3, rows: 1, frames: 3 });
+    const medianInk = (frames: Decoded[]): number => {
+      const values = frames.map((one) => inkHeight({ image: one })).filter((one) => one > 0).sort((a, b) => a - b);
+      return values[Math.floor(values.length / 2)] ?? 0;
+    };
+    const ownShort = medianInk(composeFrames(cleanUneven.image, slicedUneven, { frameSize: 128, margin: 0, align: "bottom-centroid", normalize: "height" }).frames.map((one) => one.image));
+    const ownTall = medianInk(composeFrames(cleanTall.image, slicedTall, { frameSize: 128, margin: 0, align: "bottom-centroid", normalize: "height" }).frames.map((one) => one.image));
+    check("harmonize: two sheets of one character really do land at different sizes on their own",
+      Math.abs(ownTall - ownShort) > 8, `short ${ownShort}px vs tall ${ownTall}px`);
+    const target = 40;
+    const harmonizedShort = composeFrames(cleanUneven.image, slicedUneven, { frameSize: 128, margin: 0, align: "bottom-centroid", normalize: "height", targetHeight: target });
+    const harmonizedTall = composeFrames(cleanTall.image, slicedTall, { frameSize: 128, margin: 0, align: "bottom-centroid", normalize: "height", targetHeight: target });
+    const gotShort = medianInk(harmonizedShort.frames.map((one) => one.image));
+    const gotTall = medianInk(harmonizedTall.frames.map((one) => one.image));
+    check("harmonize: one target height puts both sheets on the same size",
+      Math.abs(gotShort - target) <= 2 && Math.abs(gotTall - target) <= 2 && Math.abs(gotTall - gotShort) <= 2,
+      `target ${target}px, got ${gotShort}px / ${gotTall}px`);
+    check("harmonize: the target is reported, and left out it is null",
+      harmonizedShort.targetHeight === target && ownShort > 0 &&
+        composeFrames(cleanUneven.image, slicedUneven, { frameSize: 128, margin: 0, align: "bottom-centroid" }).targetHeight === null);
+
+    // --- outlier frames -------------------------------------------------------------------
+    const slivers = synthSheet({
+      size: 306,
+      grid: { cols: 3, rows: 1 },
+      figures: [
+        [20, 50, 100, 10],
+        [20, 50, 100, 10],
+        [50, 12, 100, 10], // a sliver: the frame a walk cycle gets when the model turns the body
+      ],
+      veil: 5,
+    });
+    const cleanSlivers = cleanAlpha(slivers, { floor: 16 });
+    const slicedSlivers = sliceSheet(cleanSlivers.image, { cols: 3, rows: 1, frames: 3 });
+    const composedSlivers = composeFrames(cleanSlivers.image, slicedSlivers, { frameSize: 128, margin: 0, align: "bottom-centroid" });
+    const outliers = frameOutliers(composedSlivers.frames);
+    check("outliers: the sliver is flagged, the normal frames are not",
+      outliers.length === 1 && outliers[0]?.index === 3 && outliers[0]?.kind === "narrow",
+      JSON.stringify(outliers));
+    check("outliers: it reports both the frame and the sheet's own median",
+      (outliers[0]?.width ?? 0) < (outliers[0]?.medianWidth ?? 0) && (outliers[0]?.medianHeight ?? 0) > 0,
+      JSON.stringify(outliers[0]));
+    check("outliers: a sheet of two frames is not judged", frameOutliers(composedSlivers.frames.slice(0, 2)).length === 0);
+    const grown = synthSheet({
+      size: 306,
+      grid: { cols: 3, rows: 1 },
+      figures: [
+        [20, 50, 60, 10],
+        [20, 50, 60, 10],
+        [20, 50, 118, 0], // much taller: another size, or a jump the script did not ask for
+      ],
+      veil: 5,
+    });
+    const cleanGrown = cleanAlpha(grown, { floor: 16 });
+    const grownOutliers = frameOutliers(composeFrames(cleanGrown.image, sliceSheet(cleanGrown.image, { cols: 3, rows: 1, frames: 3 }), { frameSize: 128, margin: 0, align: "bottom-centroid" }).frames);
+    check("outliers: another height is caught as tall", grownOutliers.some((one) => one.index === 3 && (one.kind === "tall" || one.kind === "both")),
+      JSON.stringify(grownOutliers));
+
     // --- consistency ---------------------------------------------------------------------
     const sameA = composeFrames(cleanDrifted.image, sliced, { frameSize: 64, margin: 0, align: "bbox-center" }).frames[0];
     const sameB = composeFrames(cleanDrifted.image, sliced, { frameSize: 64, margin: 0, align: "bbox-center" }).frames[1];
@@ -454,6 +525,7 @@ async function main(): Promise<number> {
       align: "bottom-centroid",
       normalize: "height",
       calls: 3,
+      harmonize: { targetHeight: 20, source: "down" },
       warnings: ["整批的一句话"],
       files: ["a-atlas.png"],
       directions: [
@@ -467,6 +539,8 @@ async function main(): Promise<number> {
           spreads: { baseline: 0, height: 2, width: 1 },
           consistency: { min: 0.41, mean: 0.62, worst: [1, 5], bodyMin: 0.7, bodyMean: 0.8 },
           loop: { closure: 0.55, steps: [0.6, 0.7], minStep: 0.6, maxStep: 0.7, repeats: [] },
+          outliers: [{ index: 4, kind: "narrow", height: 20, width: 6, medianHeight: 20, medianWidth: 12 }],
+          fixes: [],
           warnings: [],
         },
         {
@@ -479,6 +553,8 @@ async function main(): Promise<number> {
           spreads: { baseline: 0, height: 2, width: 1 },
           consistency: { min: 0.41, mean: 0.62, worst: null, bodyMin: 0.7, bodyMean: 0.8 },
           loop: { closure: 0.55, steps: [], minStep: 0.6, maxStep: 0.7, repeats: [] },
+          outliers: [],
+          fixes: ["frame 4 held frame 1"],
           warnings: ["这一方向的一句话"],
         },
       ],
@@ -489,6 +565,13 @@ async function main(): Promise<number> {
     check("report: the frame table is there with measured values", /\| 帧 \| 底边 y \| 脚位 x \|/.test(report) && report.includes("| 1 | 31 | 16.5 |"));
     check("report: the loop and the batch warnings are carried", /首尾闭合/.test(report) && report.includes("整批的一句话"));
     check("report: it says how to use the atlas", /TexturePacker/.test(report));
+    check("report: the cross-facing table names the shared height and every facing",
+      /## 跨方向一致性/.test(report) && report.includes("**20px**") && report.includes("取自 down") &&
+        /\| 方向 \| 帧高中位 \| 帧宽中位 \|/.test(report) && report.includes("| right |"),
+      report.split("\n").filter((line) => line.startsWith("| right")).join(" / "));
+    check("report: an outlier frame is named with both sizes",
+      /离群帧：第 4 帧 6×20（本方向中位 12×20，narrow）/.test(report));
+    check("report: a repaired frame says what it held", /已修补：frame 4 held frame 1/.test(report));
 
     // --- naming ---------------------------------------------------------------------------
     check("stem: separators and control characters are stripped",

@@ -22,7 +22,13 @@ const DEFAULT_TIMEOUT_MS = 180_000;
  * (measured on the qwen endpoint: the same request that failed twice came back on the next try), and a
  * sheet is two calls, so one hiccup should not throw away the whole run.
  */
-const DEFAULT_RETRIES = 2;
+const DEFAULT_RETRIES = 3;
+/**
+ * 1s, 4s, 12s. Measured on the qwen endpoint: an upstream 503 survives the 0.7s/2.1s window it used to
+ * have (two consecutive runs died on the second facing of a four-way set) and clears within a minute, so
+ * the waits are wide enough to sit it out and still short enough to look like work, not a hang.
+ */
+const RETRY_DELAYS_MS = [1_000, 4_000, 12_000];
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -89,8 +95,7 @@ async function postWithRetry<T>(
   let last: ProviderError | undefined;
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
-    // 700ms, then 2.1s: enough for an upstream restart, short enough not to look hung.
-    if (attempt > 0) await sleep(700 * 3 ** (attempt - 1));
+    if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1] ?? RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - 1] ?? 12_000);
     try {
       return await requestOnce<T>(url, makeInit, opts, timeoutMs);
     } catch (err) {

@@ -7,6 +7,8 @@
  *
  * `DASHSCOPE_API_KEY=sk-... npm run verify:sheet -- --frames 8 --frameSize 128`
  * `... -- --directions 4 --name knight-4way` draws a four-way set (one billed call per facing).
+ * `... -- --repair` holds a neighbour frame where one measures as an outlier; `--no-harmonize` turns
+ * off the shared ink height that keeps the four facings the same size.
  */
 import path from "node:path";
 
@@ -43,6 +45,8 @@ async function main(): Promise<number> {
     ...(arg("normalize", "height") === "none" ? { normalize: "none" as const } : {}),
     ...(arg("directions", "") === "" ? {} : { directions: arg("directions", "4").split(",").map((one) => one.trim()) }),
     ...(argv.includes("--no-engine") ? { engineJson: false } : {}),
+    ...(argv.includes("--no-harmonize") ? { harmonize: false } : {}),
+    ...(argv.includes("--repair") ? { repairOutliers: true } : {}),
   });
 
   const m = result.measurements;
@@ -64,6 +68,11 @@ async function main(): Promise<number> {
   console.log(`atlas json: ${result.atlasJson}`);
   if (result.contact !== null) console.log(`contact: ${result.contact}`);
   console.log(`calls billed: ${m.calls}`);
+  if (m.batch.harmonize) console.log(`size: every facing normalized to ${m.batch.targetHeight}px ink height (from ${m.batch.source})`);
+  if (m.outliers.length > 0) {
+    console.log(`outlier frames: ${m.outliers.map((one) => `${one.direction}_${one.index}(${one.kind})`).join(", ")}`);
+  }
+  for (const fix of m.repairs) console.log(`repair: ${fix}`);
   for (const one of result.directions) {
     console.log(
       `direction ${one.direction}${one.mirrored ? " (mirrored)" : ""}: ${one.frames.length} frames, ` +

@@ -428,6 +428,8 @@ async function main(): Promise<number> {
     )) as {
       directions: Array<{ direction: string; label: string; mirrored: boolean; frames: string[]; gif: string; closure: number }>;
       gifs: string[];
+      batch: string;
+      outlierFrames: string[];
       report: string;
       engineJson: string;
       calls: number;
@@ -472,6 +474,39 @@ async function main(): Promise<number> {
     check("4-way: every file it reports exists",
       (await Promise.all(setValue.files.map((file) => readFile(file).then(() => true).catch(() => false)))).every(Boolean),
       `${setValue.files.length} files`);
+
+    const inkHeightOf = async (file: string): Promise<number> => {
+      const { data, info } = await sharp(file).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+      let top = -1;
+      let bottom = -1;
+      for (let y = 0; y < info.height; y++) {
+        for (let x = 0; x < info.width; x++) {
+          if ((data[(y * info.width + x) * 4 + 3] ?? 0) === 0) continue;
+          if (top === -1) top = y;
+          bottom = y;
+          break;
+        }
+      }
+      return top === -1 ? 0 : bottom - top + 1;
+    };
+    const medianOf = (values: number[]): number => {
+      const sorted = [...values].filter((one) => one > 0).sort((a, b) => a - b);
+      return sorted[Math.floor(sorted.length / 2)] ?? 0;
+    };
+    const facingHeights: number[] = [];
+    for (const one of setValue.directions) {
+      const heights = await Promise.all(one.frames.map((file) => inkHeightOf(file)));
+      facingHeights.push(medianOf(heights));
+    }
+    check("4-way: every facing is the same size (one shared ink height)",
+      new Set(facingHeights).size === 1, facingHeights.join(","));
+    check("4-way: the shared height is said out loud",
+      /\d+px ink height on every facing, taken from down/.test(setValue.batch), setValue.batch);
+    check("4-way: outlier frames are reported as a field, even when empty",
+      Array.isArray(setValue.outlierFrames), JSON.stringify(setValue.outlierFrames));
+    check("4-way: the report carries the cross-facing table",
+      /## 跨方向一致性/.test(setReport) && /统一归一身高/.test(setReport) && /\| 方向 \| 帧高中位 \| 帧宽中位 \|/.test(setReport),
+      setReport.split("\n").filter((line) => /^\| (down|left|right|up) \|/.test(line)).join(" / "));
 
     // 5. The capability list is what the registry says, not a second table.
     const listTool = byName.get("list_image_providers");
