@@ -8,16 +8,45 @@ field names, their size vocabulary and their transparency switch.
 Neither of them becomes a "generic OpenAI-compatible provider": a field one endpoint documents and the other does
 not (Qwen's `force_rgba`, Doubao's `background` + `output_format`) is never sent to the one that does not, which is
 the whole point of one adapter per vendor.
+
+One thing they do share is the sentence a transparent request carries (`ask_for_alpha`): forcing the alpha channel
+does not remove a background, so a prompt that names no transparency gets one documented line, reported in the
+report rather than injected silently.
 """
 from __future__ import annotations
 
 import base64
 import binascii
+import re
 from pathlib import Path
 from typing import Any
 
 from . import address, xai
 from .base import GEN_TIMEOUT_SECONDS, publish_png, read_reference
+
+
+# The sentence a native-alpha request carries when its prompt names no transparency. Both endpoints' documents say
+# the switch forces the *channel*; which pixels become transparent is the prompt's job, and on the live Qwen endpoint
+# (2027-01-01) a prompt without it came back RGBA with every pixel opaque. The engine's rule stays: one documented
+# sentence, reported (`alpha_prompt_added` in the report's `extra`), never hidden.
+TRANSPARENT_SENTENCE = (
+    "The subject sits on a fully transparent background: every pixel outside the subject has alpha 0, and there is "
+    "no backdrop, no ground shadow and no frame."
+)
+_TRANSPARENCY_WORDS = re.compile(
+    r"transparen|alpha|no background|without background|no backdrop|透明|无背景|没有背景|去背景|抠图", re.IGNORECASE)
+
+
+def names_transparency(prompt: str) -> bool:
+    """Whether the prompt already asks for transparency, in either language these models read."""
+    return bool(_TRANSPARENCY_WORDS.search(prompt))
+
+
+def ask_for_alpha(prompt: str) -> tuple[str, bool]:
+    """`prompt` with the transparent-background sentence when it names none, and whether it was added."""
+    if names_transparency(prompt):
+        return prompt, False
+    return f"{prompt.rstrip()} {TRANSPARENT_SENTENCE}", True
 
 
 def data_url(path: Path, *, label: str) -> str:

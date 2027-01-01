@@ -74,8 +74,13 @@ def test_a_transparent_picture_is_one_request_and_its_charge_is_said_first(tmp_p
     assert request.full_url == URL
     headers = {name.lower(): value for name, value in request.header_items()}
     assert headers["authorization"] == f"Bearer {KEY}"
-    assert _sent(api) == {"model": "qwen-image-3.5", "prompt": "a red potion icon", "n": 1,
-                          "size": "1024x1024", "force_rgba": True}
+    sent = _sent(api)
+    # the transparent-background sentence is added and said, never hidden: force_rgba alone leaves an opaque frame
+    assert sent["prompt"].startswith("a red potion icon ")
+    assert sent["prompt"].endswith(qwen_provider.compat_image.TRANSPARENT_SENTENCE)
+    assert {key: value for key, value in sent.items() if key != "prompt"} == {
+        "model": "qwen-image-3.5", "n": 1, "size": "1024x1024", "force_rgba": True}
+    assert report["extra"]["alpha_prompt_added"] is True
     assert report["provider"] == "qwen" and report["model"] == "qwen-image-3.5"
     assert report["transparent"] is True and report["alpha"]["strategy"] == "native"
     # the charge is on stderr before the request, never only on the invoice
@@ -158,3 +163,46 @@ def test_it_runs_only_where_the_user_put_it(monkeypatch):
     assert gen.resolve_default_provider()[0] == "qwen"
     assert qwen_provider.QwenProvider.name in gen.PROVIDERS
     assert qwen_provider.QwenProvider.transparency == base.TRANSPARENCY_NATIVE
+
+
+def test_a_tier_name_is_sent_as_the_pixels_it_names(tmp_path, api):
+    """The endpoint reads `WIDTHxHEIGHT` only (a `2K` there is HTTP 400, seen live), so the engine's two billing
+    tiers are aliases sent as pixels: `1K` under the 2,250,000-pixel line, `2K` over it."""
+    assert qwen_provider.check_size("1K") == "1024x1024"
+    assert qwen_provider.check_size("2K") == "2048x2048"
+    _run(tmp_path, size="2K")
+    assert _sent(api)["size"] == "2048x2048"
+
+
+def test_more_than_one_reference_goes_as_an_array(tmp_path, api):
+    """Qwen-Image 3.5 takes up to ten references in one request; one is a string, more are an array."""
+    refs = []
+    for index in range(3):
+        path = tmp_path / f"ref{index}.png"
+        path.write_bytes(_png_bytes())
+        refs.append(path)
+    _run(tmp_path, ref=refs)
+    sent = _sent(api)["image"]
+    assert isinstance(sent, list) and len(sent) == 3
+    assert all(url.startswith("data:image/png;base64,") for url in sent)
+
+
+@pytest.mark.parametrize("kwargs, said", [
+    ({"size": "4096x4096"}, "2048x2048 ceiling"),
+    ({"size": "2048x200"}, "512x512 floor"),
+    ({"size": "1024x64"}, "512x512 floor"),
+    ({"size": "4096x512"}, "2048x2048 ceiling"),
+])
+def test_a_size_outside_the_endpoints_own_limits_is_refused_offline(tmp_path, api, kwargs, said):
+    with pytest.raises(SystemExit, match=said):
+        gen.run(provider="qwen", prompt="a red potion icon", out=tmp_path / "out.png", **kwargs)
+    assert api["requests"] == []
+
+
+def test_a_prompt_that_already_names_transparency_is_left_alone(tmp_path, api):
+    report = tmp_path / "out.json"
+    assert gen.run(provider="qwen", prompt="a red potion icon on a transparent background", transparent=True,
+                   out=tmp_path / "out.png", report=report) == 0
+    report = json.loads(report.read_text(encoding="utf-8"))
+    assert _sent(api)["prompt"] == "a red potion icon on a transparent background"
+    assert report["extra"]["alpha_prompt_added"] is False

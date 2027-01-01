@@ -583,7 +583,97 @@ One `POST /images/generations` on `DASHSCOPE_API_KEY` with the model `qwen-image
 address [provider addresses](#provider-addresses) documents
 (`SPRITE_GEN_QWEN_BASE_URL`, the Beijing region's compatible mode by default). It is
 **billed per call**; a key that does not belong to the region the address names answers
-HTTP 401 and nothing is drawn.
+HTTP 401 and nothing is drawn. Alibaba documents the per-workspace host
+`https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`; the default here is
+the region gateway `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`, which
+answered on the live key (2027-01-01). A workspace that insists on its own host sets the
+variable to it.
+
+
+An edit is the same endpoint with an `image` entry — the compatible mode has no
+`/images/edits`. Qwen-Image 3.5 and the 2.1 series take **1 to 10 references** (the 3.0
+series takes 3); one goes as a string, more as an array, and the prompt's picture numbers
+follow that order. The `mask` field is not in the compatible mode at all, so `--mask` is
+refused here whatever the DashScope protocol offers elsewhere.
+
+**Checked on the live API** (2027-01-01, `qwen-image-3.5`, Beijing): a text-to-image
+`--transparent` run, a `2K` run, one edit from a `--ref`, one edit from two references, and
+a `--ref --transparent` run that stepped down to `chroma`. What came back:
+
+- `force_rgba: true` is real: the PNG carries an alpha band and its background is genuinely
+  transparent (the apple keyed cleanly onto magenta, 84 % of the frame at alpha 0; the 2K
+  run 16 %, the rest its own soft edge). No `force_rgba`, no alpha — as declared.
+- `size` must be `WIDTHxHEIGHT`: **`2K` sent as a tier is HTTP 400** `Field 'size' must use
+  '<width>x<height>' with positive integers`, refused before anything is billed and without a
+  retry. The engine's two billing tiers are therefore aliases it sends as pixels (`1K`
+  `1024x1024`, `2K` `2048x2048`).
+- The endpoint's own limits: pixel area `512x512` to `2048x2048`, long side at most 8× the
+  short; both are refused offline here.
+- The returned `usage` reports the billed tier (`qima_output_1k` under 2,250,000 pixels,
+  `qima_output_2k` over it), which is what the price table charges on.
+- **`force_rgba` alone does not remove a background.** Asked for "一个红色药水图标" with
+  nothing about transparency, the endpoint answered a 2048x2048 RGBA PNG with **zero** pixels
+  at alpha 0: the channel, not a cutout. Alibaba's own note says to set `force_rgba` *and* say
+  in the prompt which regions are transparent. So a `--transparent` run whose prompt names no
+  transparency gets one documented sentence appended (`compat_image.TRANSPARENT_SENTENCE`),
+  reported as `extra.alpha_prompt_added: true`; a prompt that already says it is sent as
+  written. With the sentence the cutout is clean (the apple on black, and a potion bottle
+  whose glass and liquid are *partly* transparent, which is what a real RGBA subject looks
+  like).
+- The alpha this model makes is **soft**: on those runs 57–67 % of the frame sat between alpha
+  1 and 254 (low residue over the background, anti-aliased edges, the glass), against 0.07–16 %
+  at alpha 0. `chroma.verify_native_alpha` accepts it — one alpha-0 pixel is its bar — and the
+  report's `partial_alpha_pct` is where that shows. A pipeline that hard-thresholds alpha
+  should read it first.
+
+| Flag | On this endpoint |
+|---|---|
+| `--ref` | up to 10, each an `image` data URL on the same endpoint (3 on a 3.0-series `--model`) |
+| `--mask` | refused before the call: the compatible mode has no `mask` field |
+| `--aspect-ratio` | `1:1` `4:3` `3:4` `16:9` `9:16` `3:2` `2:3`, each a pixel size: `1024x1024`, `1152x864`, `864x1152`, `1280x720`, `720x1280`, `1248x832`, `832x1248`; with none, `1024x1024` |
+| `--size` | those pixel sizes (`W*H` read as `WxH`), or the alias `1K` (`1024x1024`) / `2K` (`2048x2048`) sent as its pixels; outside `512x512`–`2048x2048`, wider than 8:1, or contradicting the `--aspect-ratio` also given, refused |
+| `--resolution` | refused before the call: grok Imagine's word, not this endpoint's — a size comes from `--size` or `--aspect-ratio` |
+| `--quality` | refused before the call |
+| `--transparent` | `native`: the body carries `force_rgba: true`; with a `--ref`, `auto` steps down to `chroma` as on every native provider (checked live: the injected magenta line came back flat and keyed to 61.7 % alpha 0) |
+| `--facing` with `--ref` | refused before the call: no vision call here. `logo` marks its text check `unverified` |
+
+`--model` takes what the compatible mode lists: `qwen-image-3.5` (this adapter's default, the
+only one with `force_rgba`), `qwen-image-3.0-pro`, `qwen-image-3.0`, `qwen-image-2.1-pro`,
+`qwen-image-2.1-turbo`. `force_rgba` and `consistent_edit` are mutually exclusive at the
+endpoint; this adapter never sends `consistent_edit`, so asking for alpha cannot collide with
+it. `watermark` defaults to `false` and is not sent.
+
+`store: false` goes with every request, so Google keeps no copy of it for later
+retrieval. The API keeps one by default. The report's `extra` holds `auth_source`
+(`GEMINI_API_KEY`), `transport` (`gemini-api`), `usage` and what was asked. Keep the key
+in your secret store and hand it to the one command that needs it
+(`GEMINI_API_KEY=… sprite-gen gen …`, or your store's own "run with" command): sprite-gen
+reads it from the environment at call time and writes it nowhere.
+
+| Reused from the engine | For |
+|---|---|
+| `base.env_api_key`, `announce_api_billing`, `publish_png`, `GEN_TIMEOUT_SECONDS` | the key, the charge line, publishing the picture, the time limit |
+| `base.read_reference` (taken out of the openai and grok adapters, which now call it) | reading a `--ref` |
+| `gen.edit_mask` | the mask, sent as it is |
+| `address.url`, `xai.http_json`, `retry.ask`, `refusal.read`, `said` | the address, the transport, what is sent again, refusal lines with the key masked |
+
+Written new: `gemini_provider.request_body` (the documented request), `_pictures` (the
+pictures of the answer's `model_output` steps, not those of its thinking; the last is
+published) and the adapter itself.
+
+## Qwen — `qwen-image-3.5` over DashScope's compatible mode
+
+`sprite-gen gen --provider qwen` → `QwenProvider` → `sprite_gen/gen/qwen_provider.py`.
+One `POST /images/generations` on `DASHSCOPE_API_KEY` with the model `qwen-image-3.5`, at the
+address [provider addresses](#provider-addresses) documents
+(`SPRITE_GEN_QWEN_BASE_URL`, the Beijing region's compatible mode by default). It is
+**billed per call**; a key that does not belong to the region the address names answers
+HTTP 401 and nothing is drawn. Alibaba documents the per-workspace host
+`https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`; the default here is
+the region gateway `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`, which
+answered on the live key (2027-01-01). A workspace that insists on its own host sets the
+variable to it.
+
 
 An edit is the same endpoint with an `image` data URL — the compatible mode has no
 `/images/edits`. One reference at most: this endpoint edits one picture per request.
@@ -628,22 +718,34 @@ One `POST /images/generations` on `ARK_API_KEY` with the model
 `doubao-seedream-5-5-261028`, at `SPRITE_GEN_DOUBAO_BASE_URL` (Ark's Beijing v3 by
 default). **Billed per call.**
 
-**Not checked on the live API yet**, for the same reason as the Qwen adapter above; its
-offline tests are `tests/gen/test_doubao_provider.py`.
+**Not checked on the live API yet** (no `ARK_API_KEY` at hand on 2027-01-01); its offline tests are
+`tests/gen/test_doubao_provider.py`. The field names below are Ark's own, read on its documentation:
+
+- `size` takes either a tier (`1K` `1.5K` `2K`) **or** `WIDTHxHEIGHT`, never both, and a pixel size must land
+  in Seedream's total-pixel window `1280x720` (921,600) to `2880x2880` (8,294,400) with a long side at most 16
+  times the short one. Those bounds are checked offline here.
+- `output_format` is `png` on 5.5 by default and is what carries an alpha channel; `background: transparent`
+  asks for it, `auto` lets the model decide, `opaque` refuses it. `output_format: jpeg` with
+  `background: transparent` is an error at the endpoint, so the pair travels together.
+- `watermark` **defaults to `true`** and writes "AI 生成" into the corner; this adapter always sends `false`.
+- `response_format` defaults to `url` and that URL lives 24 hours; the adapter downloads it through
+  `compat_image` and publishes the bytes, so nothing depends on the link surviving.
+- up to ten references on one request with `background: transparent` (5.0-pro/5.0-flash take one, and only one
+  that already has alpha).
 
 | Flag | On this endpoint |
 |---|---|
-| `--ref` | one, sent as an `image` data URL on the same endpoint |
-| `--mask` | refused before the call |
+| `--ref` | up to 10, each an `image` data URL on the same endpoint |
+| `--mask` | refused before the call: Seedream has no mask field |
 | `--aspect-ratio` | the same seven ratios and pixel sizes as the Qwen table; with none, `1024x1024` |
-| `--size` | those pixel sizes, or `1K` / `2K`; with `--resolution` also given, refused — one of the two |
-| `--resolution` | `1k` / `2k`, the tier sent as `1K` / `2K`; `1.5k` has no Seedream tier and is refused |
+| `--size` | those pixel sizes (`W*H` read as `WxH`), or `1K` / `1.5K` / `2K`; with `--resolution` also given, refused — one of the two; outside `1280x720`–`2880x2880` pixels or over 16:1, refused |
+| `--resolution` | `1k` / `1.5k` / `2k`, sent as the tier `1K` / `1.5K` / `2K`; anything else has no Seedream tier and is refused |
 | `--quality` | refused before the call |
-| `--transparent` | `native`: the body carries `background: transparent` **and** `output_format: png` — Seedream's own pair, not Qwen's `force_rgba` (the two transports translate the one strategy differently); with a `--ref`, `auto` steps down to `chroma` |
+| `--transparent` | `native`: the body carries `background: transparent` **and** `output_format: png` — Seedream's own pair, not Qwen's `force_rgba` (the two transports translate the one strategy differently); the prompt gets the transparent-background sentence when it names none (`extra.alpha_prompt_added`, **not yet checked live** on Ark); with a `--ref`, `auto` steps down to `chroma` |
 | `--facing` with `--ref` | refused before the call: no vision call here |
 
 The report's `extra` holds `auth_source` (`ARK_API_KEY`), `transport` (`volcengine-ark`),
-`endpoint`, `size`, `background` and `image_to_image`. What it reuses is the Qwen adapter's
+`endpoint`, `size`, `background`, `watermark` and `image_to_image`. What it reuses is the Qwen adapter's
 list, with `compat_image` in place of its own copy of the download and publish steps.
 
 ## `--mask` — what of the first reference may change

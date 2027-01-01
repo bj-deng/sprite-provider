@@ -50,10 +50,18 @@ AUTH_ENV = "DASHSCOPE_API_KEY"
 AUTH_SOURCE_API_KEY = AUTH_ENV
 DEFAULT_MODEL = "qwen-image-3.5"
 ENDPOINT = "/images/generations"
-# One reference per request: the compatible-mode edit takes `image`, one picture, not a list.
-MAX_REFS = 1
-# `--size` as the endpoint documents it: either a pixel `WIDTHxHEIGHT` or a tier name.
+# Qwen-Image 3.5 takes 1..10 references in one request (`image`, a string for one and an array for more); the
+# 3.0 series takes 1..3. Ten is the 3.5 ceiling and this adapter's default model is a 3.5 one.
+MAX_REFS = 10
+# `--size` as the endpoint documents it: `WIDTHxHEIGHT` only (the compatible mode reads `x`, not DashScope's `*`).
+# The tier names are this engine's own words for the two resolutions the service bills by, kept as aliases and sent
+# as the pixels they name: `1K` 1024x1024 is under the 2,250,000-pixel line, `2K` 2048x2048 is over it.
 SIZE_TIERS = ("1K", "2K")
+TIER_SIZE = {"1K": "1024x1024", "2K": "2048x2048"}
+# The endpoint's own limits: a pixel area from 512x512 to 2048x2048, and a long side no more than 8 times the short.
+SIZE_MIN_AREA = 512 * 512
+SIZE_MAX_AREA = 2048 * 2048
+SIZE_MAX_ASPECT = 8
 # `--aspect-ratio` -> a pixel size whose sides are multiples of 32 and whose ratio is exactly the asked one, so the
 # shape a caller asks for is the shape billed. A ratio with no entry is refused, never rounded to a neighbour.
 SIZES = {
@@ -66,7 +74,6 @@ SIZES = {
     "2:3": "832x1248",
 }
 DEFAULT_SIZE = SIZES["1:1"]
-SIZE_MIN_SIDE = 256
 NO_VISION = f"{WHO}: sprite-gen makes pictures with the DashScope endpoint and asks it to read none, so {{what}} cannot run on it"
 
 _SIZE_PATTERN = re.compile(r"([0-9]+)\s*[x*]\s*([0-9]+)", re.IGNORECASE)
@@ -86,22 +93,28 @@ def resolve_credential(env: dict[str, str] | None = None) -> str:
 
 
 def check_size(size: str, aspect_ratio: str | None = None) -> str:
-    """`size` as it is sent: a documented tier, or `WIDTHxHEIGHT` with both sides at least `SIZE_MIN_SIDE`. A size
-    whose shape contradicts the `aspect_ratio` also given is refused, not silently reshaped."""
+    """`size` as it is sent: `WIDTHxHEIGHT` (or the `1K`/`2K` alias, sent as its pixels). A size outside the endpoint's
+    limits, or one whose shape contradicts the `aspect_ratio` also given, is refused, not silently reshaped."""
     if not isinstance(size, str) or not size.strip():
         raise SystemExit(f"{WHO}: empty --size")
     text = size.strip()
     if text.upper() in SIZE_TIERS:
         if aspect_ratio not in (None, "", "auto"):
             raise SystemExit(f"{WHO}: give either --size {text} or --aspect-ratio {aspect_ratio}, not both")
-        return text.upper()
+        return TIER_SIZE[text.upper()]
     matched = _SIZE_PATTERN.fullmatch(text)
     if matched is None:
         raise SystemExit(f"{WHO}: size {size!r} is neither WIDTHxHEIGHT in pixels nor one of "
                          f"{', '.join(SIZE_TIERS)}")
     width, height = int(matched[1]), int(matched[2])
-    if width < SIZE_MIN_SIDE or height < SIZE_MIN_SIDE:
-        raise SystemExit(f"{WHO}: size {size!r} is below {SIZE_MIN_SIDE} on a side")
+    area = width * height
+    if area < SIZE_MIN_AREA or width < 512 or height < 512:
+        raise SystemExit(f"{WHO}: size {size!r} is below the endpoint's 512x512 floor")
+    if area > SIZE_MAX_AREA or width > 2048 or height > 2048:
+        raise SystemExit(f"{WHO}: size {size!r} is over the endpoint's 2048x2048 ceiling")
+    if max(width, height) > SIZE_MAX_ASPECT * min(width, height):
+        raise SystemExit(f"{WHO}: size {size!r} is wider than 8:1; the endpoint takes a long side at most 8 times the "
+                         "short one")
     if aspect_ratio not in (None, "", "auto"):
         ratio = re.fullmatch(r"([0-9]+):([0-9]+)", aspect_ratio)
         if ratio is None:
@@ -110,7 +123,7 @@ def check_size(size: str, aspect_ratio: str | None = None) -> str:
         if width * ratio_h != height * ratio_w:
             raise SystemExit(f"{WHO}: size {size!r} is not aspect ratio {aspect_ratio!r}; "
                              "give one of them, or two that agree")
-    return text
+    return f"{width}x{height}"
 
 
 def _size(request: GenRequest) -> str:
@@ -133,7 +146,8 @@ def _fields(request: GenRequest) -> dict[str, Any]:
     if not request.prompt.strip():
         raise SystemExit(f"{WHO}: empty prompt")
     if len(request.refs) > MAX_REFS:
-        raise SystemExit(f"{WHO}: at most {MAX_REFS} reference image; this endpoint edits one picture per request")
+        raise SystemExit(f"{WHO}: at most {MAX_REFS} reference images (Qwen-Image 3.5's ceiling; the 3.0 series "
+                         "takes 3)")
     if request.resolution is not None:
         raise SystemExit(f"{WHO}: resolution {request.resolution!r} is grok Imagine's vocabulary; "
                          "a size here comes from --size or --aspect-ratio")
@@ -181,7 +195,11 @@ class QwenProvider:
     def generate(self, request: GenRequest, workdir: Path) -> ProviderRun:
         body = _fields(request)
         if request.refs:
-            body["image"] = compat_image.data_url(Path(request.refs[0]), label=WHO)
+            urls = [compat_image.data_url(Path(path), label=WHO) for path in request.refs]
+            body["image"] = urls[0] if len(urls) == 1 else urls
+        alpha_prompt_added = False
+        if body.get("force_rgba"):
+            body["prompt"], alpha_prompt_added = compat_image.ask_for_alpha(body["prompt"])
         token = resolve_credential()
         announce_api_billing(self.name, AUTH_ENV, f" (model={body['model']}, size={body['size']}).")
         started = time.monotonic()
@@ -217,6 +235,7 @@ class QwenProvider:
                 "endpoint": ENDPOINT,
                 "size": body["size"],
                 "force_rgba": bool(body.get("force_rgba")),
+                "alpha_prompt_added": alpha_prompt_added,
                 "image_to_image": bool(request.refs),
                 **({"usage": usage} if isinstance(usage, dict) else {}),
             },

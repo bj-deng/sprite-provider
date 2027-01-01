@@ -3,7 +3,8 @@
  *
  * A local stub endpoint stands in for the live one so the request shaping can be
  * inspected without a key: does `transparent` really become `force_rgba`? is
- * `consistent_edit` really stripped? is the prompt left untouched? does a base64
+ * `consistent_edit` really stripped? is the transparent sentence added exactly once, and not
+ * at all when the prompt already asks for it? does a base64
  * answer really land on disk as an RGBA PNG? Does image-to-image really go to the
  * same endpoint with an `image` field?
  *
@@ -18,7 +19,7 @@ import path from "node:path";
 import sharp from "sharp";
 
 import { ProviderError } from "../src/core/index.js";
-import { QwenProvider } from "../src/core/providers/qwen.js";
+import { QwenProvider, TRANSPARENT_SENTENCE } from "../src/core/providers/qwen.js";
 
 const PROMPT = "一个红色药水图标";
 
@@ -110,8 +111,18 @@ async function main(): Promise<number> {
       JSON.stringify(first?.body ?? {}),
     );
     check("default model", first?.body["model"] === "qwen-image-3.5", String(first?.body["model"]));
-    check("prompt untouched", first?.body["prompt"] === PROMPT, String(first?.body["prompt"]));
+    check(
+      "prompt + alpha sentence",
+      first?.body["prompt"] === `${PROMPT} ${TRANSPARENT_SENTENCE}`,
+      String(first?.body["prompt"]),
+    );
+    check(
+      "alpha sentence reported",
+      (t2i.warnings ?? []).some((w) => w.includes("transparent-background sentence")),
+      JSON.stringify(t2i.warnings ?? []),
+    );
     check("no image field for text-to-image", first !== undefined && !("image" in first.body));
+    check("default size 1024x1024", first?.body["size"] === "1024x1024", String(first?.body["size"]));
 
     const file = t2i.files[0];
     check("one file written", t2i.files.length === 1 && file !== undefined);
@@ -141,6 +152,17 @@ async function main(): Promise<number> {
     check("i2i did not ask for alpha", second !== undefined && !("force_rgba" in second.body));
 
     // 3. No key, no request: the failure is loud and typed.
+    // 3. The same request with a prompt that already asks for transparency: sent as written.
+    const NAMED = "一个红色药水图标，透明背景";
+    await provider.generate({
+      provider: "qwen",
+      prompt: NAMED,
+      transparent: true,
+      outputDir: path.join(workDir, "out"),
+    });
+    const third = captured[2];
+    check("prompt that names transparency untouched", third?.body["prompt"] === NAMED, String(third?.body["prompt"]));
+
     const keyless = new QwenProvider({ env: {} });
     let refused = false;
     try {
@@ -149,7 +171,7 @@ async function main(): Promise<number> {
       refused = err instanceof ProviderError && err.code === "missing-credential";
     }
     check("missing key refused as missing-credential", refused);
-    check("no request made without a key", captured.length === 2, String(captured.length));
+    check("no request made without a key", captured.length === 3, String(captured.length));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

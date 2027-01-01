@@ -1046,7 +1046,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         metavar="WIDTHxHEIGHT",
         help=(
             "an exact output size: openai a pixel size whose sides are multiples of 16 and within its limits, qwen "
-            "and doubao a pixel `WIDTHxHEIGHT` or a tier (`1K`/`2K`). With --aspect-ratio the two must agree. Billed "
+            "and doubao a pixel `WIDTHxHEIGHT` or a tier (`1K`/`2K`, and `1.5K` on doubao). With --aspect-ratio the two "
+            "must agree. Billed "
             "by size and --quality; the other providers refuse it"
         ),
     )

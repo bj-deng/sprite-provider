@@ -47,11 +47,11 @@ AUTH_ENV = "ARK_API_KEY"
 AUTH_SOURCE_API_KEY = AUTH_ENV
 DEFAULT_MODEL = "doubao-seedream-5-5-261028"
 ENDPOINT = "/images/generations"
-MAX_REFS = 1
+MAX_REFS = 10
 # `size`: Seedream's own tiers, plus a pixel `WIDTHxHEIGHT`.
-SIZE_TIERS = ("1K", "2K")
+SIZE_TIERS = ("1K", "1.5K", "2K")
 # `--resolution` as the tiers name them. 1.5k has no tier here, so it is refused instead of rounded.
-RESOLUTION_TIERS = {"1k": "1K", "2k": "2K"}
+RESOLUTION_TIERS = {"1k": "1K", "1.5k": "1.5K", "2k": "2K"}
 BACKGROUND_TRANSPARENT = "transparent"
 OUTPUT_FORMAT_PNG = "png"
 # `--aspect-ratio` -> a pixel size, sides multiples of 32, the ratio exact. A ratio with no entry is refused.
@@ -65,7 +65,11 @@ SIZES = {
     "2:3": "832x1248",
 }
 DEFAULT_SIZE = SIZES["1:1"]
-SIZE_MIN_SIDE = 256
+# Seedream 5.5's own limits on a pixel size: total pixels from 1280x720 (921,600) to 2880x2880 (8,294,400), and a
+# long side at most 16 times the short one.
+SIZE_MIN_AREA = 921_600
+SIZE_MAX_AREA = 8_294_400
+SIZE_MAX_ASPECT = 16
 NO_VISION = f"{WHO}: sprite-gen makes pictures with the Ark endpoint and asks it to read none, so {{what}} cannot run on it"
 
 _SIZE_PATTERN = re.compile(r"([0-9]+)\s*[x*]\s*([0-9]+)", re.IGNORECASE)
@@ -85,7 +89,8 @@ def resolve_credential(env: dict[str, str] | None = None) -> str:
 
 
 def check_size(size: str, aspect_ratio: str | None = None) -> str:
-    """`size` as it is sent: a tier or `WIDTHxHEIGHT`, refused when it contradicts the `aspect_ratio` also given."""
+    """`size` as it is sent: a Seedream tier, or `WIDTHxHEIGHT` inside the endpoint's pixel limits. A size outside them,
+    or one whose shape contradicts the `aspect_ratio` also given, is refused, not silently reshaped."""
     if not isinstance(size, str) or not size.strip():
         raise SystemExit(f"{WHO}: empty --size")
     text = size.strip()
@@ -97,8 +102,14 @@ def check_size(size: str, aspect_ratio: str | None = None) -> str:
     if matched is None:
         raise SystemExit(f"{WHO}: size {size!r} is neither WIDTHxHEIGHT in pixels nor one of {', '.join(SIZE_TIERS)}")
     width, height = int(matched[1]), int(matched[2])
-    if width < SIZE_MIN_SIDE or height < SIZE_MIN_SIDE:
-        raise SystemExit(f"{WHO}: size {size!r} is below {SIZE_MIN_SIDE} on a side")
+    area = width * height
+    if area < SIZE_MIN_AREA:
+        raise SystemExit(f"{WHO}: size {size!r} is below Seedream's 921,600-pixel floor (1280x720)")
+    if area > SIZE_MAX_AREA or width > 2880 or height > 2880:
+        raise SystemExit(f"{WHO}: size {size!r} is over Seedream's 8,294,400-pixel ceiling (2880x2880)")
+    if max(width, height) > SIZE_MAX_ASPECT * min(width, height):
+        raise SystemExit(f"{WHO}: size {size!r} is wider than 16:1; Seedream takes a long side at most 16 times the "
+                         "short one")
     if aspect_ratio not in (None, "", "auto"):
         ratio = re.fullmatch(r"([0-9]+):([0-9]+)", aspect_ratio)
         if ratio is None:
@@ -106,7 +117,7 @@ def check_size(size: str, aspect_ratio: str | None = None) -> str:
         if width * int(ratio[2]) != height * int(ratio[1]):
             raise SystemExit(f"{WHO}: size {size!r} is not aspect ratio {aspect_ratio!r}; "
                              "give one of them, or two that agree")
-    return text
+    return f"{width}x{height}"
 
 
 def _size(request: GenRequest) -> str:
@@ -145,6 +156,8 @@ def _fields(request: GenRequest) -> dict[str, Any]:
         "prompt": request.prompt,
         "n": 1,
         "size": _size(request),
+        # Ark writes "AI 生成" into the corner by default; a sprite that carries it is a sprite that has to be redrawn.
+        "watermark": False,
     }
     if request.native_alpha:
         # Seedream's own pair, not Qwen's `force_rgba`: transparent background, and a lossless format to keep it.
@@ -180,7 +193,12 @@ class DoubaoProvider:
     def generate(self, request: GenRequest, workdir: Path) -> ProviderRun:
         body = _fields(request)
         if request.refs:
-            body["image"] = compat_image.data_url(Path(request.refs[0]), label=WHO)
+            # Seedream 5.5 takes up to ten references in one request; one is a string, more are an array.
+            urls = [compat_image.data_url(Path(path), label=WHO) for path in request.refs]
+            body["image"] = urls[0] if len(urls) == 1 else urls
+        alpha_prompt_added = False
+        if body.get("background"):
+            body["prompt"], alpha_prompt_added = compat_image.ask_for_alpha(body["prompt"])
         token = resolve_credential()
         announce_api_billing(self.name, AUTH_ENV, f" (model={body['model']}, size={body['size']}).")
         started = time.monotonic()
@@ -215,6 +233,8 @@ class DoubaoProvider:
                 "endpoint": ENDPOINT,
                 "size": body["size"],
                 "background": body.get("background"),
+                "watermark": body["watermark"],
+                "alpha_prompt_added": alpha_prompt_added,
                 "image_to_image": bool(request.refs),
                 **({"usage": usage} if isinstance(usage, dict) else {}),
             },

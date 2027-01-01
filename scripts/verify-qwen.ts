@@ -14,7 +14,10 @@ import sharp from "sharp";
 import { ProviderError, bootstrap, resolve } from "../src/core/index.js";
 import { loadQwenConfig } from "../src/core/config.js";
 
+// Deliberately says nothing about transparency: the provider adds that sentence and
+// reports it, and the gate is whether the model then honours it.
 const PROMPT = "一个红色药水图标";
+const SIZE = "1024x1024";
 const OUT_DIR = path.resolve("output");
 const OUT_FILE = path.join(OUT_DIR, "qwen-test.png");
 
@@ -86,6 +89,7 @@ async function main(): Promise<number> {
   const result = await provider.generate({
     provider: "qwen",
     prompt: PROMPT,
+    size: SIZE,
     transparent: true,
     outputDir: OUT_DIR,
   });
@@ -128,7 +132,9 @@ async function main(): Promise<number> {
   if (report.transparentPixelRatio === 0) {
     console.error(
       "[verify-qwen] FAIL: the file has an alpha channel but no transparent pixel: " +
-        "force_rgba was accepted, background removal was not.",
+        "force_rgba was accepted, the background was not removed. Say in the prompt which " +
+        "regions are transparent (TRANSPARENT_SENTENCE in src/core/providers/qwen.ts), or pick " +
+        "a subject the model draws on its own alpha.",
     );
     return 1;
   }

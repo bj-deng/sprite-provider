@@ -77,6 +77,27 @@ async function toImageInput(ref: string, provider: string): Promise<string> {
 }
 
 /**
+ * The sentence a transparent request carries when its prompt names no transparency.
+ *
+ * Checked on the live endpoint (2027-01-01): `force_rgba: true` guarantees the alpha
+ * channel, not a transparent background. Asked for "一个红色药水图标" alone, the model
+ * answered 2048x2048 RGBA with **zero** pixels at alpha 0 — a picture that merely has a
+ * fourth channel. Alibaba's own note says the same: set `force_rgba` and *say in the
+ * prompt which regions are transparent*. So one sentence is added, and it is reported
+ * (`promptInjected`) rather than hidden, exactly as the Python engine reports the chroma
+ * key line it injects.
+ */
+export const TRANSPARENT_SENTENCE =
+  "The subject sits on a fully transparent background: every pixel outside the subject has alpha 0, and there is no backdrop, no ground shadow and no frame.";
+
+/** Whether the prompt already asks for transparency, in either language this model reads. */
+export function namesTransparency(prompt: string): boolean {
+  return /transparen|alpha|no background|without background|no backdrop|透明|无背景|没有背景|去背景|抠图/i.test(
+    prompt,
+  );
+}
+
+/**
  * Build the request body. Vendor translation lives here and nowhere else: a host
  * that asks for `transparent` gets `force_rgba`, without ever knowing the field's name.
  */
@@ -89,9 +110,16 @@ function buildBody(
   const body: Record<string, unknown> = { ...(req.extra ?? {}) };
 
   body["model"] = model;
-  body["prompt"] = req.prompt;
+  let prompt = req.prompt;
+  if (req.transparent && !namesTransparency(prompt)) {
+    prompt = `${prompt.trimEnd()} ${TRANSPARENT_SENTENCE}`;
+    warnings.push("qwen: added the transparent-background sentence (force_rgba alone does not remove one)");
+  }
+  body["prompt"] = prompt;
   if (req.n !== undefined) body["n"] = req.n;
-  if (req.size) body["size"] = req.size;
+  // No size means the endpoint picks 2K, which is billed at the 2K rate; 1K is the sprite default here and the same
+  // shape the Python adapter draws when nothing is asked for.
+  body["size"] = req.size ?? DEFAULT_SIZE;
   if (req.negativePrompt) body["negative_prompt"] = req.negativePrompt;
   if (req.seed !== undefined) body["seed"] = req.seed;
 
@@ -111,6 +139,9 @@ function collectItems(res: CompatImageResponse): CompatImageItem[] {
   for (const item of res.output?.results ?? []) if (item.b64_json || item.url) items.push(item);
   return items;
 }
+
+/** The size a request without one draws at: 1024x1024, under the endpoint's 2,250,000-pixel 1K line. */
+export const DEFAULT_SIZE = "1024x1024";
 
 export class QwenProvider implements ImageProvider {
   readonly name = QWEN_NAME;
