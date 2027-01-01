@@ -1,6 +1,6 @@
 {
   "name": "sprite-provider",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "type": "module",
   "description": "UniImage：把千问等图像模型接成 DeepSeek Harness 里的精灵图工具，带中文设置页",

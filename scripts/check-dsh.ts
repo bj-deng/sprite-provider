@@ -686,6 +686,12 @@ async function main(): Promise<number> {
     const patchBlock = panel.slice(panel.indexOf("const patch = {"), panel.indexOf("// A key box is only sent"));
     check("panel: the save patch carries the CLI section", /cli:\s*\{/.test(patchBlock) && /root:/.test(patchBlock));
     check("panel: CLI edits go through one helper", /editCli\(/.test(panel) && !/next\.cli\.\w+\s*=/.test(panel));
+    // The page states what a field does and its default, not how the plugin feels about it: the asides that
+    // used to sit under buttons ("（不花钱）", "只导入包…不计费") are gone and must not creep back.
+    check(
+      "panel: no cost-aside chatter under the controls",
+      !/不花钱|不计费|不用重启|随便填|一句话让它/.test(panel),
+    );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

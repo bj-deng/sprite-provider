@@ -161,9 +161,9 @@ window.__ModuleLoader__.load({
         label: "千问",
         sub: "DashScope / qwen-image",
         fallback: "qwen-image-3.5",
-        modelHint: "留空用默认 qwen-image-3.5",
-        urlHint: "留空用官方兼容模式地址",
-        keyPlaceholder: "粘贴 sk- 开头的 Key",
+        modelHint: "默认 qwen-image-3.5",
+        urlHint: "默认官方兼容模式端点",
+        keyPlaceholder: "sk- 开头的 Key",
       },
       {
         id: "doubao",
@@ -172,9 +172,9 @@ window.__ModuleLoader__.load({
         label: "豆包",
         sub: "火山方舟 / Seedream",
         fallback: "doubao-seedream-…",
-        modelHint: "留空用默认 Seedream 模型",
-        urlHint: "留空用官方 v3 地址",
-        keyPlaceholder: "粘贴方舟的 ARK Key",
+        modelHint: "默认 Seedream 模型",
+        urlHint: "默认方舟 v3 端点",
+        keyPlaceholder: "方舟 ARK Key",
       },
       {
         id: "openai-compatible",
@@ -183,9 +183,9 @@ window.__ModuleLoader__.load({
         label: "OpenAI 兼容",
         sub: "本机 SDXL、ComfyUI、自建网关",
         fallback: "服务端自选",
-        modelHint: "留空让服务端自己选",
+        modelHint: "默认由服务端选择",
         urlHint: "如 http://127.0.0.1:7861/v1",
-        keyPlaceholder: "本机一般随便填，如 local",
+        keyPlaceholder: "本机服务通常任意值，如 local",
       },
     ];
 
@@ -200,10 +200,10 @@ window.__ModuleLoader__.load({
     ];
 
     const SOURCE_TEXT = {
-      file: "存在本机设置文件里的",
-      patch: "写在 profile 的 YAML 里的",
-      environment: "来自环境变量的",
-      none: "还没有",
+      file: "设置文件",
+      patch: "profile 配置",
+      environment: "环境变量",
+      none: "未设置",
     };
 
     // A save reloads the plugin (the host re-registers the providers), and for a moment its route is
@@ -349,13 +349,13 @@ window.__ModuleLoader__.load({
           const config = await writeConfig(patch);
           setDraft(config);
           setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-          setNote("已保存，下一次出图就用新设置——不用重启。");
+          setNote("已保存。下一次调用生效。");
         } catch (err) {
           // The write may have landed and only the reply been lost: read back before claiming failure.
           try {
             setDraft(await readConfigPatiently(6));
             setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-            setNote("已保存（回复没回来，但设置已经读到了），下一次出图就用新设置。");
+            setNote("已保存（回复未返回，配置已重新读到）。");
           } catch {
             setError(err.message);
           }
@@ -384,9 +384,9 @@ window.__ModuleLoader__.load({
         });
       const keyHint = (one) => {
         const stored = draft[one.slot] && draft[one.slot].apiKey;
-        const source = (draft.keySource && draft.keySource[one.id]) || "none";
-        if (stored) return "已保存：" + stored + "（" + (SOURCE_TEXT[source] || source) + "）";
-        return "还没有 Key（" + (SOURCE_TEXT[source] || source) + "）";
+        const source = SOURCE_TEXT[(draft.keySource && draft.keySource[one.id]) || "none"];
+        if (stored) return "已保存 " + stored + " · 来源：" + source;
+        return "未设置 · 来源：" + source;
       };
 
       // One card per provider, one card per group of settings. A card states its own condition on the
@@ -538,7 +538,7 @@ window.__ModuleLoader__.load({
         children: [
           jsx("div", {
             style: S.caption,
-            children: "调用时没写这些参数，就用这里的值。一句话让它出图时，这些就是它的默认。",
+            children: "调用未指定这些参数时，使用下面的值。",
           }),
           jsxs("div", {
             style: S.inline,
@@ -546,6 +546,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "帧数",
+                hint: "默认 8",
                 children: jsx("input", {
                   style: S.input,
                   value: String(draft.sheet.frames),
@@ -555,7 +556,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "单帧尺寸（像素）",
-                hint: "128 常规；256 大精灵",
+                hint: "默认 128；大精灵用 256",
                 children: jsx("input", {
                   style: S.input,
                   value: String(draft.sheet.frameSize),
@@ -580,9 +581,9 @@ window.__ModuleLoader__.load({
                   value: draft.sheet.align,
                   onChange: (event) => edit((next) => (next.sheet.align = event.target.value)),
                   children: [
-                    jsx("option", { value: "bottom-centroid", children: "bottom-centroid 贴地不抖" }, "a"),
-                    jsx("option", { value: "bbox-center", children: "bbox-center 整体居中" }, "b"),
-                    jsx("option", { value: "none", children: "none 保持原样" }, "c"),
+                    jsx("option", { value: "bottom-centroid", children: "bottom-centroid（脚底对齐）" }, "a"),
+                    jsx("option", { value: "bbox-center", children: "bbox-center（整体居中）" }, "b"),
+                    jsx("option", { value: "none", children: "none（不平移）" }, "c"),
                   ],
                 }),
               }),
@@ -594,15 +595,15 @@ window.__ModuleLoader__.load({
                   value: draft.sheet.normalize,
                   onChange: (event) => edit((next) => (next.sheet.normalize = event.target.value)),
                   children: [
-                    jsx("option", { value: "height", children: "height 按中位身高统一" }, "a"),
-                    jsx("option", { value: "none", children: "none 同一比例" }, "b"),
+                    jsx("option", { value: "height", children: "height（按身高归一）" }, "a"),
+                    jsx("option", { value: "none", children: "none（不缩放）" }, "b"),
                   ],
                 }),
               }),
               jsx(Field, {
                 half: true,
-                label: "透明阈值 alphaFloor",
-                hint: "≤ 这个值算背景，清零。默认 16",
+                label: "透明阈值（alphaFloor）",
+                hint: "≤ 该值视为背景并清零；默认 16",
                 children: jsx("input", {
                   style: S.input,
                   value: String(draft.sheet.alphaFloor),
@@ -624,11 +625,11 @@ window.__ModuleLoader__.load({
                   }),
                   jsxs("span", {
                     children: [
-                      "先出角色设定图再出图集（anchor）",
+                      "先出角色设定图（anchor）",
                       jsx("br", {}),
                       jsx("span", {
                         style: S.caption,
-                        children: "身份一致性最好，但一次图集 = 两次计费调用。",
+                        children: "身份一致性更好，每次图集多一次模型调用。",
                       }),
                     ],
                   }),
@@ -642,7 +643,7 @@ window.__ModuleLoader__.load({
                     checked: !!draft.sheet.defringe,
                     onChange: (event) => edit((next) => (next.sheet.defringe = event.target.checked)),
                   }),
-                  jsx("span", { children: "额外清掉「半透明 + 近白」的边缘像素（浅色精灵会误伤，默认关）" }),
+                  jsx("span", { children: "清除半透明近白边缘像素（浅色精灵可能误伤，默认关闭）" }),
                 ],
               }),
             ],
@@ -659,7 +660,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "输出目录",
-                hint: "留空写到 <当前目录>/output",
+                hint: "默认 <当前目录>/output",
                 children: jsx("input", {
                   style: S.input,
                   placeholder: "C:\\Users\\…\\Pictures\\uniimage",
@@ -670,7 +671,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "单次请求超时（毫秒）",
-                hint: "0 = 用模型自带默认。一张大图常常一两分钟。",
+                hint: "默认 0（用服务端默认）；大图通常 1–2 分钟",
                 children: jsx("input", {
                   style: S.input,
                   placeholder: "0",
@@ -688,7 +689,7 @@ window.__ModuleLoader__.load({
         children: [
           jsx("div", {
             style: S.caption,
-            children: "设置存在下面这个文件里（只有你这个账号能读）。环境变量里的 Key 随时可用，不受这里影响。",
+            children: "设置保存在以下文件。Key 输入框留空时，读取同名环境变量。",
           }),
           jsx("code", { style: S.path, children: draft.path }),
           jsx("div", {
@@ -702,7 +703,7 @@ window.__ModuleLoader__.load({
                 try {
                   setDraft(await writeConfig({ qwen: { apiKey: "" }, doubao: { apiKey: "" }, openaiCompatible: { apiKey: "" } }));
                   setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-                  setNote("三个 Key 都清掉了（环境变量里的 Key 仍然可用）。");
+                  setNote("已清除保存的 Key。");
                 } catch (err) {
                   setError(err.message);
                 } finally {
@@ -730,14 +731,14 @@ window.__ModuleLoader__.load({
         });
       const cliSummary = cli.command
         ? "自定义命令"
-        : (cli.root ? cli.root : "自动查找仓库") + (cli.python ? " · " + cli.python : " · 自动选解释器");
+        : (cli.root ? cli.root : "自动查找仓库") + (cli.python ? " · " + cli.python : " · 自动选择解释器");
       const cliBody = jsxs("div", {
         style: S.cardBody,
         children: [
           jsx("div", {
             style: S.caption,
             children:
-              "可选。仓库里的 sprite-gen Python CLI 作为高级后端：模型可以用 sprite_gen_cli 工具调它的 gen / prepare / compose-atlas 等动词，做本插件核心层没实现的事（色度键透明、朝向检查）。不留空也可以——工具会在仓库里自己找。",
+              "调用仓库内的 sprite-gen Python CLI，用于原生工具未覆盖的能力：色度键透明、朝向校验、compose-atlas 等。不填时自动查找仓库与解释器。",
           }),
           jsxs("div", {
             style: S.inline,
@@ -745,7 +746,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "仓库根目录",
-                hint: "含 sprite_gen/cli.py 的那一层；留空从插件自身向上找",
+                hint: "含 sprite_gen/cli.py 的那一层；默认自动查找",
                 children: jsx("input", {
                   style: S.input,
                   placeholder: "如 D:\\Projects\\AI\\sprite-provider",
@@ -756,7 +757,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "Python 解释器",
-                hint: "留空按平台试 python3 / python / py",
+                hint: "默认自动选择（python3 / python / py）",
                 children: jsx("input", {
                   style: S.input,
                   placeholder: "如 python3 或 venv 里的绝对路径",
@@ -770,8 +771,8 @@ window.__ModuleLoader__.load({
             style: S.inline,
             children: [
               jsx(Field, {
-                label: "完整命令（覆盖上面两项）",
-                hint: "填了就用它，不再加 -m sprite_gen.cli；适合 pipx / venv 包装脚本",
+                label: "完整命令（优先于上面两项）",
+                hint: "直接指定可执行文件，不再追加 -m sprite_gen.cli",
                 children: jsx("input", {
                   style: S.input,
                   placeholder: "如 sprite-gen 或 C:\\venv\\Scripts\\python.exe",
@@ -782,7 +783,7 @@ window.__ModuleLoader__.load({
               jsx(Field, {
                 half: true,
                 label: "单次超时（毫秒）",
-                hint: "0 = 180000",
+                hint: "默认 180000",
                 children: jsx("input", {
                   style: S.input,
                   value: String(cli.timeoutMs),
@@ -811,9 +812,8 @@ window.__ModuleLoader__.load({
                     setBusy("");
                   }
                 },
-                children: busy === "cli" ? "检测中…" : "检测 CLI（不花钱）",
+                children: busy === "cli" ? "检测中…" : "检测 CLI",
               }),
-              jsx("span", { style: S.caption, children: "只导入包看是否能跑，不出图，不计费" }),
             ],
           }),
         ],
@@ -832,11 +832,10 @@ window.__ModuleLoader__.load({
                   jsx("div", { style: S.title, children: "精灵图 / UniImage" }),
                   jsx("div", {
                     style: S.caption,
-                    children: onCount + " 个绘图服务已启用 · 保存后下一次调用即生效，不用重启",
+                    children: onCount + " 个绘图服务已启用",
                   }),
                 ],
               }),
-              jsx("span", { style: S.caption, children: "改完在底部点保存" }),
             ],
           }),
 
@@ -846,8 +845,7 @@ window.__ModuleLoader__.load({
               jsx("div", { style: S.groupTitle, children: "模型服务" }),
               jsx("div", {
                 style: S.caption,
-                children:
-                  "每个卡片是一个真实的适配器；没启用的不会注册给模型。这个仓库目前实现了三个——要加 Gemini、Flux 之类，得先有对应的适配器代码。",
+                children: "卡片即适配器；未启用的不会注册给模型。",
               }),
               PROVIDERS.map(providerCard),
             ],
@@ -865,7 +863,7 @@ window.__ModuleLoader__.load({
           jsxs("div", {
             style: S.group,
             children: [
-              jsx("div", { style: S.groupTitle, children: "高级后端（可选）" }),
+              jsx("div", { style: S.groupTitle, children: "高级后端" }),
               card("cli", "sprite-gen CLI", cliSummary, cli.command || cli.root ? C.good : C.dim, cliBody),
             ],
           }),
@@ -907,7 +905,7 @@ window.__ModuleLoader__.load({
                     },
                     children: "重新读取",
                   }),
-                  jsx("span", { style: S.caption, children: "保存后下一次调用即生效，不用重启" }),
+                  jsx("span", { style: S.caption, children: "保存后下一次调用生效" }),
                 ],
               }),
               note ? jsx("div", { style: { ...S.note, color: C.good }, children: note }) : null,
@@ -926,7 +924,7 @@ window.__ModuleLoader__.load({
     /** The one-liner the plugin list shows — and what a collapsed `plugins.bundle.config` renders. */
     function PanelEntry(props) {
       if (props && props.view === "summary") {
-        return jsx("span", { style: { fontSize: "12px", color: C.dim }, children: "精灵图 / UniImage：Key、模型与图集默认值" });
+        return jsx("span", { style: { fontSize: "12px", color: C.dim }, children: "精灵图 / UniImage：模型服务、默认值与 CLI" });
       }
       return jsx(Panel, {});
     }
