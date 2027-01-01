@@ -46,6 +46,14 @@ Rules the config keeps:
   the vendor's own environment variable; a missing one is the provider's loud `missing-credential` **per
   call**, never a silent fallback to another provider or another key. `dashscopeApiKey` / `doubaoApiKey` /
   `openaiCompatibleApiKey` are declared `role("secret")`, so a config UI renders them masked.
+- **The variable is read live, not just at startup.** `process.env` is a snapshot taken when the app starts,
+  and "install the plugin, then discover it wants a key" is the order a first-time user hits: the variable
+  they just set stays invisible and the page keeps saying 未设置 until they restart. `src/core/userenv.ts`
+  therefore looks at the snapshot first and then at the Windows user environment
+  (`reg query HKCU\Environment`), which is where `setx` and the system-properties dialog write. A variable set
+  a second ago is usable a second later, with nothing written anywhere. The snapshot still wins: that is what
+  the process is actually running with. Off Windows, or when `reg` is unavailable, only the snapshot exists —
+  exactly the behaviour before this file.
 - **Registering is free.** No key is read at load time; a key is read when a call is made, so a plugin that
   registers three providers and only uses one never fails on the other two.
 - **`providers` is a real choice**: an empty or unknown list is refused at load, not silently widened.

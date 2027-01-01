@@ -16,6 +16,7 @@ import path from "node:path";
 import { defaultCli, type CliSettings } from "./cli.js";
 import { ACTION_POSES, type ActionName } from "./poses.js";
 import type { FrameAlign } from "./sheet.js";
+import { lookup } from "./userenv.js";
 
 export const PROVIDER_NAMES = ["qwen", "doubao", "openai-compatible"] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
@@ -282,7 +283,7 @@ export function keySource(settings: SpriteSettings, stored: unknown, provider: P
     provider === "qwen" ? settings.qwen.apiKey : provider === "doubao" ? settings.doubao.apiKey : settings.openaiCompatible.apiKey;
   if (inline) return "patch";
   const envName = provider === "qwen" ? "DASHSCOPE_API_KEY" : provider === "doubao" ? "ARK_API_KEY" : "OPENAI_COMPAT_API_KEY";
-  return (process.env[envName] ?? "").trim() ? "environment" : "none";
+  return lookup(envName).from === "none" ? "none" : "environment";
 }
 
 /** What the settings page is allowed to see: every key masked, plus where each came from. */

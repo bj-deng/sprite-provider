@@ -21,6 +21,7 @@ import {
   saveSettings,
   settingsPath,
 } from "../src/core/settings.js";
+import { forget, lookup } from "../src/core/userenv.js";
 
 interface Check {
   name: string;
@@ -183,6 +184,56 @@ async function main(): Promise<number> {
     publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen === "file",
     publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen,
   );
+
+  // --- a variable set after the app started -------------------------------------------------------
+  // `process.env` is a snapshot; the user environment behind it is not. These cases pin the order
+  // (snapshot wins) and the fallback, without touching a real registry: the reader is injected.
+  const empty: NodeJS.ProcessEnv = {};
+  check(
+    "user env: the running process wins",
+    lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "sk-process" }, readUser: () => "sk-user" }).from === "process",
+    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "sk-process" }, readUser: () => "sk-user" })),
+  );
+  check(
+    "user env: the user environment answers when the snapshot is empty",
+    lookup("DASHSCOPE_API_KEY", { env: empty, readUser: () => "sk-user" }).value === "sk-user",
+    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: empty, readUser: () => "sk-user" })),
+  );
+  check(
+    "user env: a variable nobody set reads as none",
+    lookup("ARK_API_KEY", { env: empty, readUser: () => "" }).from === "none",
+    JSON.stringify(lookup("ARK_API_KEY", { env: empty, readUser: () => "" })),
+  );
+  check(
+    "user env: a blank snapshot is not a value",
+    lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "   " }, readUser: () => "sk-user" }).from === "user",
+    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "   " }, readUser: () => "sk-user" })),
+  );
+  forget();
+  check("user env: the cache can be dropped", (() => {
+    let calls = 0;
+    const read = (): string => (++calls === 1 ? "" : "sk-second");
+    lookup("SPRITE_TEST_VAR", { env: empty, now: 1000 }); // warm the real reader's cache under a fake name
+    forget();
+    const first = lookup("SPRITE_TEST_VAR", { env: empty, readUser: read }).value;
+    const second = lookup("SPRITE_TEST_VAR", { env: empty, readUser: read }).value;
+    return first === "" && second === "sk-second";
+  })());
+  {
+    const source = await readFile(new URL("../src/core/userenv.ts", import.meta.url), "utf8");
+    check("user env: only a variable name reaches the registry", /\/\^\[A-Za-z_\]\[A-Za-z0-9_\]\*\$\/\.test\(name\)/.test(source));
+    check("user env: the shell is never asked to expand anything", !/shell:\s*true/.test(source));
+    check("user env: a Windows-only read is guarded by the platform", /process\.platform !== "win32"/.test(source));
+  }
+  {
+    const configSource = await readFile(new URL("../src/core/config.ts", import.meta.url), "utf8");
+    check("user env: every provider's key goes through the fallback", (configSource.match(/keyFromEnv\(env, apiKeyEnv\)/g) ?? []).length === 3);
+    check("user env: a caller's own env stays closed", /if \(env !== process\.env\) return undefined;/.test(configSource));
+  }
+  {
+    const settingsSource = await readFile(new URL("../src/core/settings.ts", import.meta.url), "utf8");
+    check("user env: the panel's key source asks the same question", /lookup\(envName\)\.from === "none"/.test(settingsSource));
+  }
 
   // --- the optional CLI block ---------------------------------------------------------------------
   check("default cli command is empty", bare.cli.command === "", JSON.stringify(bare.cli.command));

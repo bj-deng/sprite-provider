@@ -1,4 +1,5 @@
 import { ProviderError } from "./errors.js";
+import { valueOf } from "./userenv.js";
 
 /**
  * Credentials and per-provider configuration, read from the environment or handed in
@@ -62,6 +63,19 @@ function pick(
   return [clean(fallback), "default"];
 }
 
+/**
+ * The key an environment variable holds, snapshot first and the user environment second.
+ *
+ * A caller that hands in its own `env` gets a closed world: it is not reading this machine, so the
+ * registry behind it must stay out of the answer.
+ */
+function keyFromEnv(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  const snapshot = (env[name] ?? "").trim();
+  if (snapshot) return snapshot;
+  if (env !== process.env) return undefined;
+  return valueOf(name) || undefined;
+}
+
 /** Read the Qwen provider settings. Throws `missing-credential` when there is no key. */
 export function loadQwenConfig(overrides: QwenConfigOverrides = {}): QwenConfig {
   const env = overrides.env ?? process.env;
@@ -69,7 +83,7 @@ export function loadQwenConfig(overrides: QwenConfigOverrides = {}): QwenConfig 
   const baseUrlEnv = overrides.baseUrlEnv ?? "QWEN_IMAGE_BASE_URL";
   const modelEnv = overrides.modelEnv ?? "QWEN_IMAGE_MODEL";
 
-  const [apiKey, keyFrom] = pick(overrides.apiKey, env[apiKeyEnv], undefined);
+  const [apiKey, keyFrom] = pick(overrides.apiKey, keyFromEnv(env, apiKeyEnv), undefined);
   const [baseUrl, urlFrom] = pick(
     overrides.baseUrl,
     env[baseUrlEnv],
@@ -221,7 +235,7 @@ export function loadOpenAICompatibleConfig(
   const baseUrlEnv = overrides.baseUrlEnv ?? "OPENAI_COMPAT_BASE_URL";
   const modelEnv = overrides.modelEnv ?? "OPENAI_COMPAT_MODEL";
 
-  const [apiKey, keyFrom] = pick(overrides.apiKey, env[apiKeyEnv], undefined);
+  const [apiKey, keyFrom] = pick(overrides.apiKey, keyFromEnv(env, apiKeyEnv), undefined);
   const [baseUrl, urlFrom] = pick(overrides.baseUrl, env[baseUrlEnv], OPENAI_COMPAT_DEFAULT_BASE_URL);
   const [model, modelFrom] = pick(overrides.model, env[modelEnv], undefined);
   const allowNoKey = overrides.allowNoKey ?? truthy(env["OPENAI_COMPAT_ALLOW_NO_KEY"]);
@@ -325,7 +339,7 @@ export function loadDoubaoConfig(overrides: DoubaoConfigOverrides = {}): DoubaoC
   const baseUrlEnv = overrides.baseUrlEnv ?? "DOUBAO_IMAGE_BASE_URL";
   const modelEnv = overrides.modelEnv ?? "DOUBAO_IMAGE_MODEL";
 
-  const [apiKey, keyFrom] = pick(overrides.apiKey, env[apiKeyEnv], undefined);
+  const [apiKey, keyFrom] = pick(overrides.apiKey, keyFromEnv(env, apiKeyEnv), undefined);
   const [baseUrl, urlFrom] = pick(overrides.baseUrl, env[baseUrlEnv], DOUBAO_DEFAULT_BASE_URL);
   const [model, modelFrom] = pick(overrides.model, env[modelEnv], DOUBAO_DEFAULT_MODEL);
 
