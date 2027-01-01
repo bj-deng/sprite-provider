@@ -223,6 +223,23 @@ export function maskKey(key: string): string {
   return `${trimmed.slice(0, 6)}…${trimmed.slice(-4)}`;
 }
 
+/**
+ * The part of the settings that decides which providers exist and how they authenticate.
+ *
+ * Saving a frame count must not cost a plugin reload; saving a key must. This is the line between the
+ * two: everything else on the page is read at call time and needs no re-registration.
+ */
+export function providerFingerprint(settings: SpriteSettings): string {
+  return JSON.stringify([
+    settings.providers,
+    settings.qwen,
+    settings.doubao,
+    settings.openaiCompatible,
+    settings.outputDir,
+    settings.timeoutMs,
+  ]);
+}
+
 /** The key a raw settings object (the file, or the loader config) names for one provider. */
 function rawKey(raw: unknown, provider: ProviderName): string {
   if (!raw || typeof raw !== "object") return "";

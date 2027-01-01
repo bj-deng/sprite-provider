@@ -60,8 +60,37 @@ interface Registered {
   disposed: boolean;
 }
 
-/** The smallest `ctx` the plugin touches: `tools.register` and `effect`. */
-function fakeContext(registered: Registered[]): Context {
+interface Route {
+  path: string;
+  methods: string[];
+  requestBody: string;
+  fetch: (request: { method?: string; json?: () => Promise<unknown> }) => Promise<unknown>;
+}
+
+/**
+ * A `connection.fetch` registry that behaves like the harness: one registration per path+method, and a
+ * second one on the same pair throws. That refusal is exactly what used to leave POST unrouted while GET
+ * kept working, so the fake has to reproduce it rather than happily accept duplicates.
+ */
+function fakeConnection(): { routes: Map<string, Route>; registry: unknown } {
+  const routes = new Map<string, Route>();
+  const fetch = {
+    register(route: Route): () => void {
+      for (const method of route.methods) {
+        const key = `${method} ${route.path}`;
+        if (routes.has(key)) throw new Error(`duplicate route ${key}`);
+        routes.set(key, route);
+      }
+      return () => {
+        for (const method of route.methods) routes.delete(`${method} ${route.path}`);
+      };
+    },
+  };
+  return { routes, registry: { fetch } as unknown };
+}
+
+/** The smallest `ctx` the plugin touches: `tools.register`, `effect`, and `get("connection")`. */
+function fakeContext(registered: Registered[], connection?: unknown): Context {
   const tools = {
     register(definition: ToolDefinition): () => void {
       const entry: Registered = { definition, disposed: false };
@@ -75,6 +104,9 @@ function fakeContext(registered: Registered[]): Context {
     tools,
     effect(execute: () => unknown) {
       return execute();
+    },
+    get(name: string) {
+      return name === "connection" ? connection : undefined;
     },
   } as unknown as Context;
 }
@@ -389,6 +421,37 @@ async function main(): Promise<number> {
     }
     check("missing key: the tool fails with the provider's own code", said.includes("missing-credential"), said);
     check("missing key: no request made", calls === before, String(calls));
+
+    // 6b. The settings page's routes: one registration per path (a second one is refused by the
+    //     harness and used to leave POST silently unrouted), and a save that really reaches the disk.
+    const conn = fakeConnection();
+    const routeDir = await mkdtemp(path.join(os.tmpdir(), "sprite-provider-routes-"));
+    const routeFile = path.join(routeDir, "settings.json");
+    process.env.SPRITE_PROVIDER_CONFIG = routeFile;
+    clear();
+    apply(fakeContext([], conn.registry), config({ providers: ["qwen"], sheet: { frames: 8 } }));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const keys = [...conn.routes.keys()].sort();
+    check(
+      "routes: config read+write and the key test, each registered once",
+      keys.join(",") === "GET /api/sprite-provider/config,POST /api/sprite-provider/config,POST /api/sprite-provider/test",
+      keys.join(","),
+    );
+    const configRoute = conn.routes.get("POST /api/sprite-provider/config");
+    const readRoute = conn.routes.get("GET /api/sprite-provider/config");
+    const read = (await readRoute?.fetch({ method: "GET" })) as Response;
+    const readBody = (await read.json()) as { ok?: boolean; config?: { sheet?: { frames?: number } } };
+    check("routes: GET answers with settings", readBody.ok === true && readBody.config?.sheet?.frames === 8);
+    const saved = (await configRoute?.fetch({
+      method: "POST",
+      json: async () => ({ patch: { sheet: { frames: 6 } } }),
+    })) as Response;
+    const savedBody = (await saved.json()) as { ok?: boolean; config?: { sheet?: { frames?: number } } };
+    check("routes: POST replies with the saved settings", savedBody.ok === true && savedBody.config?.sheet?.frames === 6);
+    const onDisk = JSON.parse(await readFile(routeFile, "utf8")) as { sheet?: { frames?: number } };
+    check("routes: POST wrote the file", onDisk.sheet?.frames === 6, JSON.stringify(onDisk));
+    delete process.env.SPRITE_PROVIDER_CONFIG;
+    await rm(routeDir, { recursive: true, force: true });
 
     // 7. The package itself is loadable by a profile: a `main`, a bundle patch, and a patch that inserts
     //    this very package under the plugin's own id. A DSH profile reads exactly these three fields.

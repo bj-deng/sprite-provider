@@ -57,6 +57,7 @@ import { list, resolve } from "../../core/registry.js";
 import {
   loadSettings,
   publicSettings,
+  providerFingerprint,
   readStoredSettings,
   resolveSettings,
   saveSettings,
@@ -302,7 +303,7 @@ interface SettingsRoute {
   path: string;
   methods: string[];
   requestBody: "buffered";
-  fetch: (request: { json(): Promise<unknown> }) => Promise<unknown>;
+  fetch: (request: { method?: string; json(): Promise<unknown> }) => Promise<unknown>;
 }
 
 /**
@@ -317,6 +318,7 @@ function installSettingsRoutes(
   current: () => SpriteSettings,
   refresh: () => Promise<SpriteSettings>,
   stored: () => unknown,
+  commitRaw: (raw: unknown) => SpriteSettings,
 ) {
   const connect = (): (() => void) | undefined => {
     let conn: unknown;
@@ -343,17 +345,16 @@ function installSettingsRoutes(
     };
 
     add({
+      // One path, one registration, both methods: registering the same path twice is refused by the
+      // harness (the second call throws), and that refusal used to leave POST silently unrouted — the
+      // page's save got the router's "not found" and nothing was ever written.
       path: "/api/sprite-provider/config",
-      methods: ["GET"],
-      requestBody: "buffered",
-      fetch: async () => json(200, { ok: true, config: publicSettings(current(), stored()) }),
-    });
-
-    add({
-      path: "/api/sprite-provider/config",
-      methods: ["POST"],
+      methods: ["GET", "POST"],
       requestBody: "buffered",
       fetch: async (request) => {
+        if (request.method !== "POST") {
+          return json(200, { ok: true, config: publicSettings(current(), stored()) });
+        }
         let body: unknown;
         try {
           body = await request.json();
@@ -364,8 +365,10 @@ function installSettingsRoutes(
         if (!patch || typeof patch !== "object") return json(400, { ok: false, error: "缺少 patch" });
         try {
           await saveSettings(patch);
-          await refresh();
-          return json(200, { ok: true, config: publicSettings(current(), stored()) });
+          const raw = await readStoredSettings();
+          const next = commitRaw(raw);
+          // The reply is built from the file just written, before any reload the harness may do.
+          return json(200, { ok: true, config: publicSettings(next, raw) });
         } catch (err) {
           return json(500, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
@@ -454,6 +457,36 @@ export function apply(ctx: Context, config: Config): void {
   let settings: SpriteSettings = resolveSettings(config, raw);
   registerSettings(settings);
 
+  /**
+   * Adopt settings that were just written.
+   *
+   * Two different needs share this: the page needs the new numbers immediately, while the provider
+   * registry only has to know when something that decides *which providers are usable* changed. A
+   * frame count costs nothing; a key costs one re-registration, pushed past the reply so the reply
+   * cannot be lost to the reload it causes.
+   */
+  const commitRaw = (nextRaw: unknown): SpriteSettings => {
+    const next = resolveSettings(config, nextRaw);
+    const changed = providerFingerprint(next) !== providerFingerprint(settings);
+    raw = nextRaw;
+    settings = next;
+    if (changed) {
+      const timer = setTimeout(() => {
+        void (async () => {
+          try {
+            registerSettings(await loadSettings(config));
+            settings = resolveSettings(config, await readStoredSettings());
+            raw = await readStoredSettings();
+          } catch {
+            // A reload that fails leaves the settings already adopted above in place.
+          }
+        })();
+      }, 400);
+      if (typeof timer === "object" && timer && "unref" in timer) (timer as { unref: () => void }).unref();
+    }
+    return settings;
+  };
+
   const refresh = async (): Promise<SpriteSettings> => {
     try {
       raw = await readStoredSettings();
@@ -466,7 +499,7 @@ export function apply(ctx: Context, config: Config): void {
   };
   void refresh();
 
-  installSettingsRoutes(ctx, () => settings, refresh, () => raw);
+  installSettingsRoutes(ctx, () => settings, refresh, () => raw, commitRaw);
 
   ctx.effect(() =>
     ctx.tools.register(
