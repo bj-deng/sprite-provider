@@ -37,11 +37,14 @@ import { defineTool, type ToolDefinition, type ToolExec } from "../../core/tool-
 import { ACTION_POSES, type ActionName } from "../../core/poses.js";
 import { generateSpriteSheet } from "../../core/sheet-run.js";
 import {
+  CLI_PROVIDERS,
   CLI_VERBS,
   CliError,
+  PROVIDER_VERBS,
   checkVerbArgs,
   locateCli,
   measureAlphaPng,
+  providerArg,
   runSpriteGen,
   snapshotDir,
   type CliVerb,
@@ -1022,6 +1025,10 @@ export function apply(ctx: Context, config: Config): void {
           "a normal sprite sheet use generate_sprite_sheet instead: it draws, cuts and measures in this " +
           "plugin, needs no Python, and is the tested path. Verbs that sign in, log out or spend cloud " +
           "credits are refused by name. `gen` bills one provider call per image, like the native tools. " +
+          `The CLI's own providers are ${CLI_PROVIDERS.join(", ")}: gen / gen-set / logo take ` +
+          "`--provider <one of them>`, and the Qwen key already saved on this plugin's settings page is " +
+          "passed as DASHSCOPE_API_KEY, so `--provider qwen` runs here too (it is the same qwen-image " +
+          "model the native tool calls, only slower because it is a subprocess). " +
           "The result is the CLI's own exit code and output plus the files that appeared, and whether the " +
           "named output PNG really carries alpha. Report the exit code and the files; do not invent them.",
         parameters: {
@@ -1089,6 +1096,17 @@ export function apply(ctx: Context, config: Config): void {
           const violations = checkVerbArgs(args.args);
           if (!(CLI_VERBS as readonly string[]).includes(args.verb)) {
             violations.unshift(`verb 必须是 ${CLI_VERBS.join("/")} 之一`);
+          }
+          // A provider the CLI does not have would only end in argparse's usage dump, which reads to a model
+          // as "this tool cannot draw with that vendor" — the one wrong lesson of 2026-01. Refused here with
+          // the names that do work, before anything is spawned or billed.
+          const wanted = providerArg(args.args);
+          if (wanted !== "" && (PROVIDER_VERBS as readonly string[]).includes(args.verb) &&
+              !(CLI_PROVIDERS as readonly string[]).includes(wanted)) {
+            violations.push(
+              `--provider ${wanted} 不是这台 CLI 的 provider；可用：${CLI_PROVIDERS.join("/")}` +
+                "（千问是 qwen，Key 由插件自动注入，也可以改用 generate_image）",
+            );
           }
           if (violations.length > 0) throw new Error(`sprite_gen_cli refused — ${violations.join("; ")}`);
 

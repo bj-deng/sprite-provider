@@ -61,6 +61,47 @@ export const CLI_VERBS = [
 
 export type CliVerb = (typeof CLI_VERBS)[number];
 
+/**
+ * The providers this repo's Python CLI can draw with (`sprite-gen gen --provider …`), in the order the
+ * CLI prints them. Named here so the tool can say what the CLI takes before it runs, and refuse a name
+ * the CLI would only answer with argparse's usage dump (2026-01: a model spent a call on `--provider
+ * qwen` against a stale CLI and read the rejection as "this plugin has no Qwen").
+ *
+ * Kept as the repo's own list, not a guess: `sprite_gen/gen/__init__.py` PROVIDERS is the source, and
+ * the shipped CLI answers every name here. Codex and grok run on their logins, the rest on API keys —
+ * `DASHSCOPE_API_KEY` (qwen) is the one this plugin already fills from its Qwen setting.
+ */
+export const CLI_PROVIDERS = [
+  "codex",
+  "grok",
+  "openai",
+  "higgsfield",
+  "antigravity",
+  "gemini",
+  "qwen",
+  "doubao",
+] as const;
+
+export type CliProvider = (typeof CLI_PROVIDERS)[number];
+
+/** The verbs that pick a provider, and so must name one this CLI knows. */
+export const PROVIDER_VERBS = ["gen", "gen-set", "logo"] as const;
+
+/** The `--provider` value in a verb's arguments, or "" when the call names none (its own default runs). */
+export function providerArg(args: unknown): string {
+  if (!Array.isArray(args)) return "";
+  for (let index = 0; index < args.length; index += 1) {
+    const one = args[index];
+    if (typeof one !== "string") continue;
+    if (one === "--provider") {
+      const next = args[index + 1];
+      return typeof next === "string" ? next.trim() : "";
+    }
+    if (one.startsWith("--provider=")) return one.slice("--provider=".length).trim();
+  }
+  return "";
+}
+
 export type CliErrorCode = "not-found" | "refused" | "timeout" | "failed";
 
 /** A CLI problem with the one sentence a person can act on. */

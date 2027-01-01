@@ -23,11 +23,14 @@ import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 
 import {
+  CLI_PROVIDERS,
   CLI_VERBS,
   CliError,
+  PROVIDER_VERBS,
   checkVerbArgs,
   locateCli,
   measureAlphaPng,
+  providerArg,
   runSpriteGen,
   snapshotDir,
   splitCommand,
@@ -146,6 +149,15 @@ async function main(): Promise<number> {
     check("args: 65 arguments are refused", checkVerbArgs(new Array(65).fill("x")).length === 1);
     check("args: a plain list passes", checkVerbArgs(["--out", "D:/a b/c.png"]).length === 0);
     check("args: absent is fine", checkVerbArgs(undefined).length === 0);
+
+    // 7b. The `--provider` of a drawing verb is read the way a model sends it: split or `=`-joined, and
+    // the name is one this repo's CLI has (a stale list cost a paid call in 2026-01).
+    check("provider: split form is read", providerArg(["--provider", "qwen", "--out", "x.png"]) === "qwen");
+    check("provider: = form is read", providerArg(["--provider=doubao"]) === "doubao");
+    check("provider: absent is empty", providerArg(["--out", "x.png"]) === "");
+    check("provider: qwen is in the CLI list", CLI_PROVIDERS.includes("qwen"));
+    check("provider: doubao is in the CLI list", CLI_PROVIDERS.includes("doubao"));
+    check("provider: the three drawing verbs are named", PROVIDER_VERBS.includes("gen") && PROVIDER_VERBS.includes("gen-set"));
 
     // 8. Nothing found: one sentence naming every place it looked, not a stack trace from Python later.
     const empty = await mkdtemp(path.join(dir, "empty-"));

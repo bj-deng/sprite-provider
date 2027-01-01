@@ -34,6 +34,23 @@
 
 `login` / `logout` / `whoami` / `anim` / `pull` / `open` 这些**不在列表里**，工具的参数 schema 直接拒绝——登录、登出、花云币的操作不该由模型猜一个参数就发生。
 
+## provider 名单（0.6.1）
+
+`gen` / `gen-set` / `logo` 认这 8 个 `--provider`，就是本仓库 `sprite_gen/gen/__init__.py` 里 `PROVIDERS` 的那 8 个：
+
+| provider | 凭据 | 透明策略 |
+|---|---|---|
+| `codex` | ChatGPT 登录（`codex` CLI） | native |
+| `grok` | Grok 登录 / `XAI_API_KEY` | chroma |
+| `openai` | `OPENAI_API_KEY` | native |
+| `higgsfield` | `higgsfield` CLI 登录 / API Key | chroma |
+| `antigravity` | `agy` CLI 登录 | chroma |
+| `gemini` | `GEMINI_API_KEY` | native |
+| `qwen` | `DASHSCOPE_API_KEY`（插件自动注入设置页里那把） | native（`force_rgba`） |
+| `doubao` | `ARK_API_KEY` | native |
+
+**千问不是「CLI 不支持」**：`--provider qwen` 直接可用，插件会把设置页的 Key 放进子进程环境。它和原生工具 `generate_image` 走的是同一个 `qwen-image-3.5`，区别只是多一层子进程（慢十几秒）。传一个不在上表的名字，工具会在启动子进程之前就拒绝并列出这 8 个，而不是让 argparse 打印用法后由模型误读成「这个插件画不了」。
+
 ## 设置页
 
 「高级后端（可选）」→ 「sprite-gen CLI」卡片：
