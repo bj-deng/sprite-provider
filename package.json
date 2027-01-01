@@ -1,13 +1,14 @@
 {
   "name": "sprite-provider",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "UniImage: a multi-model image generation compatibility layer over the sprite-gen engine",
+  "description": "UniImage：把千问等图像模型接成 DeepSeek Harness 里的精灵图工具，带中文设置页",
   "main": "./dist/hosts/dsh/index.js",
   "types": "./dist/hosts/dsh/index.d.ts",
   "exports": {
     ".": "./dist/hosts/dsh/index.js",
+    "./client": "./dist/hosts/dsh/client.js",
     "./core": "./dist/core/index.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
@@ -16,14 +17,15 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-client.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:qwen": "tsx scripts/verify-qwen.ts",
     "check:plumbing": "tsx scripts/check-plumbing.ts",
     "verify:compat": "tsx scripts/verify-compat.ts",
     "check:dsh": "tsx scripts/check-dsh.ts",
     "check:sheet": "tsx scripts/check-sheet.ts",
-    "verify:sheet": "tsx scripts/verify-sheet.ts"
+    "verify:sheet": "tsx scripts/verify-sheet.ts",
+    "check:settings": "tsx scripts/check-settings.ts"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.21.0",
@@ -52,6 +54,10 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": []
     }
   }
 }

@@ -16,7 +16,11 @@
 
 每个返回值里的每个数字都是**量出来的**：空格数、裁切数、对齐前后的基线漂移、被清成 alpha 0 的像素数、缩放因子、帧间轮廓重叠。做不到的事情它写"做不到"，不写"已完成"。详见 [docs/sprite-sheet.md](docs/sprite-sheet.md)。
 
-## 配置
+## 配置（有两条路，任选）
+
+**路一：插件页里填（0.2.0 起，推荐）。** 插件页 → `sprite-provider` → **设置**：填千问 Key、勾要用的模型、设图集默认值，点保存。**下一次调用就生效，不用重启、不用碰 YAML。** 设置存在 `~/.dsh/sprite-provider.config.json`（只有当前账号能读，Key 在页面上永远以 `sk-ws-…bwT6` 形式回显）。页面上还有「测试千问 Key」，它只 `GET /models`，不出一张图、不花一分钱。
+
+**路二：cordis patch（老办法）。**
 
 ```yaml
 - id: dsh-sprite-provider
@@ -24,12 +28,15 @@
   config:
     providers: [qwen, openai-compatible]          # 豆包要在 providers 里加 doubao
     dashscopeApiKey: sk-...                       # 或留空、改用环境变量 DASHSCOPE_API_KEY
-    arkApiKey: ""                                 # 豆包：环境变量 ARK_API_KEY
+    qwenModel: qwen-image-3.5                     # 留空用默认
+    doubaoApiKey: ""                              # 豆包：环境变量 ARK_API_KEY
     openaiCompatibleBaseUrl: http://127.0.0.1:7861/v1
     openaiCompatibleApiKey: local
     outputDir: C:\Users\<you>\Pictures\uniimage
     timeoutMs: 0                                  # 0 = 不超时（大图集一次的实测是 140-180s）
 ```
+
+两处设置冲突时**以设置页存的 JSON 为准**，逐字段比较：JSON 里没提到的字段仍然沿用 patch 的值，所以老配置不会被设置页改坏。
 
 ## 安装（三步，第二步最容易漏）
 
@@ -53,7 +60,9 @@ dsh plugin --profile desktop add file:C:\path\to\sprite-provider   # 1. 装包
 | `npm run check:plumbing` | 67/67，离线，不花钱 |
 | `npm run check:dsh` | 61/61：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 13 个文件 |
 | `npm run check:sheet` | 50/50：合成图里埋已知空格、已知裁切、已知高度差 |
+| `npm run check:settings` | 47/47：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码 |
 | 真机（千问 `qwen-image-3.5`） | 6 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；单图与图生图亦通 |
+| DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，8/8 帧、13 个文件；设置页可读写、Key 打码 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 
 ## 文档

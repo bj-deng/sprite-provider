@@ -4,16 +4,18 @@
 # No credential lives here. Leave a key empty and the provider reads its own
 # environment variable at call time (DASHSCOPE_API_KEY, ARK_API_KEY,
 # OPENAI_COMPAT_API_KEY), or override this entry by id in the profile's own
-# cordis.patch.yml.
+# cordis.patch.yml — or, without touching YAML at all, use the plugin page's
+# 设置 tab, which writes ~/.dsh/sprite-provider.config.json.
 - insert:
     - id: dsh-sprite-provider
       name: sprite-provider
       config:
         providers:
           - qwen
-          - doubao
           - openai-compatible
         dashscopeApiKey: ""
+        qwenBaseUrl: ""
+        qwenModel: ""
         doubaoApiKey: ""
         openaiCompatibleBaseUrl: ""
         openaiCompatibleApiKey: ""

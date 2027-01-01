@@ -26,6 +26,8 @@
 import Schema from "@deepseek-ai/schemastery";
 
 import { ProviderError } from "../../core/errors.js";
+import { loadOpenAICompatibleConfig, loadQwenConfig } from "../../core/config.js";
+import { probeModels } from "../../core/probe.js";
 import { bootstrap } from "../../core/index.js";
 import { defineTool, type ToolDefinition, type ToolExec } from "../../core/tool-def.js";
 import { ACTION_POSES, type ActionName } from "../../core/sheet.js";
@@ -44,8 +46,22 @@ export const ACTION_NAMES = Object.keys(ACTION_POSES) as ActionName[];
 export interface Context {
   tools: { register(definition: ToolDefinition): () => void };
   effect(execute: () => () => void): () => void;
+  /**
+   * Optional: the harness's service registry. `connection` is what carries the settings page's
+   * routes; a host without it still gets the tools, only without a page.
+   */
+  get?(name: string): unknown;
+  inject?(deps: string[], callback: () => void): void;
 }
 import { list, resolve } from "../../core/registry.js";
+import {
+  loadSettings,
+  publicSettings,
+  resolveSettings,
+  saveSettings,
+  type ProviderName as SettingsProvider,
+  type SpriteSettings,
+} from "../../core/settings.js";
 
 /** The providers this build ships. Named once, so a config choice and a registry name cannot drift. */
 export const PROVIDER_NAMES = ["qwen", "doubao", "openai-compatible"] as const;
@@ -56,6 +72,10 @@ export interface Config {
   providers: ProviderName[];
   /** DashScope key for `qwen`. Empty: `DASHSCOPE_API_KEY` is read instead. */
   dashscopeApiKey: string;
+  /** Qwen endpoint root. Empty: the provider's own default (Beijing compatible mode). */
+  qwenBaseUrl: string;
+  /** Qwen image model. Empty: the provider's own default (`qwen-image-3.5`). */
+  qwenModel: string;
   /** Volcengine Ark key for `doubao`. Empty: `ARK_API_KEY` is read instead. */
   doubaoApiKey: string;
   /** The OpenAI-compatible endpoint's root, e.g. `http://127.0.0.1:7861/v1`. */
@@ -78,6 +98,12 @@ export const Config: Schema<Config> = Schema.object({
     .role("secret")
     .default("")
     .description("DashScope API key for qwen. Empty reads DASHSCOPE_API_KEY from the environment."),
+  qwenBaseUrl: Schema.string()
+    .default("")
+    .description("Qwen endpoint root. Empty keeps the provider's default (Beijing compatible mode)."),
+  qwenModel: Schema.string()
+    .default("")
+    .description("Qwen image model. Empty keeps the provider's default (qwen-image-3.5)."),
   doubaoApiKey: Schema.string()
     .role("secret")
     .default("")
@@ -124,30 +150,72 @@ function describe(err: unknown): string {
  * Exported because a host other than DSH (a CLI shim, a test) wants the same mapping from config to
  * `bootstrap` options without importing the tool definitions.
  */
-export function registerProviders(config: Partial<Config>): void {
-  const wanted = (config.providers ?? [...PROVIDER_NAMES]).filter((one): one is ProviderName =>
-    (PROVIDER_NAMES as readonly string[]).includes(one),
-  );
-  if (wanted.length === 0) {
-    throw new Error(`dsh-sprite-provider: no usable provider in config.providers; expected some of ${PROVIDER_NAMES.join(", ")}`);
-  }
-  const timeoutMs = config.timeoutMs && config.timeoutMs > 0 ? config.timeoutMs : undefined;
+export function registerSettings(settings: SpriteSettings): void {
+  const wanted: SettingsProvider[] = settings.providers.length > 0 ? settings.providers : [...PROVIDER_NAMES];
+  const timeoutMs = settings.timeoutMs > 0 ? settings.timeoutMs : undefined;
   bootstrap({
     providers: wanted,
-    qwen: { apiKey: orUndefined(config.dashscopeApiKey ?? ""), timeoutMs },
-    doubao: { apiKey: orUndefined(config.doubaoApiKey ?? ""), timeoutMs },
+    qwen: {
+      apiKey: orUndefined(settings.qwen.apiKey),
+      baseUrl: orUndefined(settings.qwen.baseUrl),
+      model: orUndefined(settings.qwen.model),
+      timeoutMs,
+    },
+    doubao: {
+      apiKey: orUndefined(settings.doubao.apiKey),
+      baseUrl: orUndefined(settings.doubao.baseUrl),
+      model: orUndefined(settings.doubao.model),
+      timeoutMs,
+    },
     openaiCompatible: {
-      apiKey: orUndefined(config.openaiCompatibleApiKey ?? ""),
-      baseUrl: orUndefined(config.openaiCompatibleBaseUrl ?? ""),
-      model: orUndefined(config.openaiCompatibleModel ?? ""),
+      apiKey: orUndefined(settings.openaiCompatible.apiKey),
+      baseUrl: orUndefined(settings.openaiCompatible.baseUrl),
+      model: orUndefined(settings.openaiCompatible.model),
       timeoutMs,
     },
   });
 }
 
+/** The same mapping, straight from a loader config: what a host calls once at startup. */
+export function registerProviders(config: Partial<Config>): void {
+  registerSettings(resolveSettings(config));
+}
+
 /** The directory a tool call writes into: the call's own, else the plugin's, else `<cwd>/output`. */
-function outputDirFor(call: string | undefined, config: Config): string | undefined {
-  return orUndefined(call ?? "") ?? orUndefined(config.outputDir ?? "");
+function outputDirFor(call: string | undefined, settings: SpriteSettings): string | undefined {
+  return orUndefined(call ?? "") ?? orUndefined(settings.outputDir ?? "");
+}
+
+/**
+ * The sheet defaults the settings page owns: a call that says nothing gets the person's choice.
+ *
+ * `action` is the one field that changes behaviour rather than a number, so an empty setting means
+ * "no pose script" and only an explicit choice here overrides the tool's free-form default.
+ */
+function sheetDefaults(args: SheetArgs, settings: SpriteSettings): {
+  frames: number;
+  frameSize: number;
+  alphaFloor: number;
+  defringe: boolean;
+  align: "bottom-centroid" | "bbox-center" | "none";
+  normalize: "height" | "none";
+  anchor: boolean;
+  action?: ActionName;
+} {
+  return {
+    frames: args.frames ?? settings.sheet.frames,
+    frameSize: args.frameSize ?? settings.sheet.frameSize,
+    alphaFloor: args.alphaFloor ?? settings.sheet.alphaFloor,
+    defringe: args.defringe ?? settings.sheet.defringe,
+    align: args.align ?? settings.sheet.align,
+    normalize: args.normalize ?? settings.sheet.normalize,
+    anchor: args.anchor ?? settings.sheet.anchor,
+    ...(args.action !== undefined
+      ? { action: args.action }
+      : (settings.sheet.action as ActionName | "") !== ""
+        ? { action: settings.sheet.action as ActionName }
+        : {}),
+  };
 }
 
 /** What the model passes to `generate_image`. */
@@ -228,8 +296,173 @@ interface ProviderCapability {
   batch: boolean;
 }
 
+/** One route, as the harness's `connection.fetch` registry takes it. */
+interface SettingsRoute {
+  path: string;
+  methods: string[];
+  requestBody: "buffered";
+  fetch: (request: { json(): Promise<unknown> }) => Promise<unknown>;
+}
+
+/**
+ * The routes the settings page talks to: read the settings, save a patch of them, and ask a provider
+ * whether its endpoint and key answer at all.
+ *
+ * The reachability test is a `GET /models`, never a generation: a page that costs money to open is a
+ * page you stop opening. A harness without a `connection` service is not an error — it just has no page.
+ */
+function installSettingsRoutes(
+  ctx: Context,
+  current: () => SpriteSettings,
+  refresh: () => Promise<SpriteSettings>,
+): void {
+  const connect = (): (() => void) | undefined => {
+    let conn: unknown;
+    try {
+      conn = ctx.get?.("connection");
+    } catch {
+      conn = undefined;
+    }
+    const registry = (conn as { fetch?: { register?: (route: SettingsRoute) => unknown } } | undefined)?.fetch;
+    const register = registry?.register;
+    if (typeof register !== "function") return undefined;
+
+    const json = (status: number, body: unknown): unknown =>
+      new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+    const disposers: Array<() => void> = [];
+    const add = (route: SettingsRoute): void => {
+      try {
+        const dispose = register.call(registry, route);
+        if (typeof dispose === "function") disposers.push(dispose as () => void);
+      } catch {
+        // One refused route must not cost the rest of the page.
+      }
+    };
+
+    add({
+      path: "/api/sprite-provider/config",
+      methods: ["GET"],
+      requestBody: "buffered",
+      fetch: async () => json(200, { ok: true, config: publicSettings(current()) }),
+    });
+
+    add({
+      path: "/api/sprite-provider/config",
+      methods: ["POST"],
+      requestBody: "buffered",
+      fetch: async (request) => {
+        let body: unknown;
+        try {
+          body = await request.json();
+        } catch {
+          return json(400, { ok: false, error: "请求体不是 JSON" });
+        }
+        const patch = (body as { patch?: unknown } | null)?.patch;
+        if (!patch || typeof patch !== "object") return json(400, { ok: false, error: "缺少 patch" });
+        try {
+          await saveSettings(patch);
+          await refresh();
+          return json(200, { ok: true, config: publicSettings(current()) });
+        } catch (err) {
+          return json(500, { ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+      },
+    });
+
+    add({
+      path: "/api/sprite-provider/test",
+      methods: ["POST"],
+      requestBody: "buffered",
+      fetch: async (request) => {
+        let body: unknown = {};
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const wanted = String((body as { provider?: unknown } | null)?.provider ?? "qwen");
+        const now = current();
+        try {
+          if (wanted === "qwen") {
+            const config = loadQwenConfig({
+              apiKey: orUndefined(now.qwen.apiKey),
+              baseUrl: orUndefined(now.qwen.baseUrl),
+              model: orUndefined(now.qwen.model),
+            });
+            return json(200, await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model));
+          }
+          if (wanted === "openai-compatible") {
+            const base = orUndefined(now.openaiCompatible.baseUrl);
+            if (!base) return json(200, { ok: false, provider: wanted, detail: "先填 Base URL，例如 http://127.0.0.1:7861/v1" });
+            const config = loadOpenAICompatibleConfig({
+              apiKey: orUndefined(now.openaiCompatible.apiKey),
+              baseUrl: base,
+              model: orUndefined(now.openaiCompatible.model),
+              allowNoKey: true,
+            });
+            return json(200, await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model));
+          }
+          return json(200, {
+            ok: false,
+            provider: wanted,
+            detail: "豆包 Provider 目前只写了代码，未在真机验证，不提供连接测试。",
+          });
+        } catch (err) {
+          return json(200, {
+            ok: false,
+            provider: wanted,
+            detail: err instanceof ProviderError ? `${err.code}: ${err.message}` : err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
+    });
+
+    if (disposers.length === 0) return undefined;
+    return () => {
+      for (const dispose of disposers) {
+        try {
+          dispose();
+        } catch {
+          // Nothing to do about a route that already went away.
+        }
+      }
+    };
+  };
+
+  let dispose = connect();
+  if (!dispose) {
+    // `connection` may be created after this plugin: wait for it rather than ship no page at all.
+    try {
+      ctx.inject?.(["connection"], () => {
+        if (!dispose) dispose = connect();
+      });
+    } catch {
+      // A host without optional injection simply has no settings page.
+    }
+  }
+  const stop = dispose;
+  if (stop) ctx.effect(() => stop);
+}
+
 export function apply(ctx: Context, config: Config): void {
-  registerProviders(config);
+  // Seed synchronously from the loader config, then let `~/.dsh/sprite-provider.config.json` win:
+  // the settings page writes that file, and every call re-reads it, so a save needs no restart.
+  let settings: SpriteSettings = resolveSettings(config);
+  registerSettings(settings);
+
+  const refresh = async (): Promise<SpriteSettings> => {
+    try {
+      settings = await loadSettings(config);
+      registerSettings(settings);
+    } catch {
+      // An unreadable, hand-edited file must not take the tools down: keep the last good settings.
+    }
+    return settings;
+  };
+  void refresh();
+
+  installSettingsRoutes(ctx, () => settings, refresh);
 
   ctx.effect(() =>
     ctx.tools.register(
@@ -298,6 +531,7 @@ export function apply(ctx: Context, config: Config): void {
           },
         },
         async execute(args, _exec: ToolExec) {
+          const current = await refresh();
           const provider = resolve(args.provider);
           try {
             const result = await provider.generate({
@@ -307,9 +541,9 @@ export function apply(ctx: Context, config: Config): void {
               ...(args.size === undefined ? {} : { size: args.size }),
               ...(args.model === undefined ? {} : { model: args.model }),
               ...(args.referenceImage === undefined ? {} : { referenceImage: args.referenceImage }),
-              ...(outputDirFor(args.outputDir, config) === undefined
+              ...(outputDirFor(args.outputDir, current) === undefined
                 ? {}
-                : { outputDir: outputDirFor(args.outputDir, config) }),
+                : { outputDir: outputDirFor(args.outputDir, current) }),
             });
             return {
               files: result.files,
@@ -499,30 +733,24 @@ export function apply(ctx: Context, config: Config): void {
           },
         },
         async execute(args) {
+          const current = await refresh();
           try {
             const result = await generateSpriteSheet({
               prompt: args.prompt,
               provider: args.provider,
-              ...(args.frames === undefined ? {} : { frames: args.frames }),
+              ...sheetDefaults(args, current),
               ...(args.layout === undefined ? {} : { layout: args.layout }),
               ...(args.cols === undefined ? {} : { cols: args.cols }),
               ...(args.rows === undefined ? {} : { rows: args.rows }),
-              ...(args.frameSize === undefined ? {} : { frameSize: args.frameSize }),
               ...(args.margin === undefined ? {} : { margin: args.margin }),
-              ...(args.align === undefined ? {} : { align: args.align }),
-              ...(args.action === undefined ? {} : { action: args.action }),
               ...(args.poses === undefined ? {} : { poses: args.poses }),
-              ...(args.anchor === undefined ? {} : { anchor: args.anchor }),
-              ...(args.normalize === undefined ? {} : { normalize: args.normalize }),
-              ...(args.alphaFloor === undefined ? {} : { alphaFloor: args.alphaFloor }),
-              ...(args.defringe === undefined ? {} : { defringe: args.defringe }),
               ...(args.size === undefined ? {} : { size: args.size }),
               ...(args.model === undefined ? {} : { model: args.model }),
               ...(args.referenceImage === undefined ? {} : { referenceImage: args.referenceImage }),
               ...(args.contact === undefined ? {} : { contact: args.contact }),
-              ...(outputDirFor(args.outputDir, config) === undefined
+              ...(outputDirFor(args.outputDir, current) === undefined
                 ? {}
-                : { outputDir: outputDirFor(args.outputDir, config) }),
+                : { outputDir: outputDirFor(args.outputDir, current) }),
               ...(args.name === undefined ? {} : { name: args.name }),
             });
             return {

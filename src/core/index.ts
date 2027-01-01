@@ -20,6 +20,9 @@ export {
   SERVER_DEFAULT_MODEL,
 } from "./providers/openai-compatible.js";
 export * from "./openai-shaped.js";
+export * from "./settings.js";
+export { probeModels } from "./probe.js";
+export type { ProbeAnswer } from "./probe.js";
 export * from "./sheet.js";
 export { generateSpriteSheet } from "./sheet-run.js";
 export type {

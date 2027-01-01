@@ -22,11 +22,16 @@ output value plus a `render`, which is what this plugin does.
 
 ## Configuration
 
+There are two doors into the same settings. The **settings page** (below) is the one to recommend; the
+YAML entry is what a profile can carry without any UI.
+
 ```yaml
 - name: dsh-sprite-provider
   config:
     providers: [qwen, doubao, openai-compatible]
     dashscopeApiKey: ""            # empty: DASHSCOPE_API_KEY from the environment
+    qwenBaseUrl: ""                # empty: the Beijing compatible-mode root
+    qwenModel: ""                  # empty: qwen-image-3.5
     doubaoApiKey: ""               # empty: ARK_API_KEY
     openaiCompatibleBaseUrl: http://127.0.0.1:7861/v1
     openaiCompatibleApiKey: local  # empty: OPENAI_COMPAT_API_KEY
@@ -44,6 +49,47 @@ Rules the config keeps:
 - **Registering is free.** No key is read at load time; a key is read when a call is made, so a plugin that
   registers three providers and only uses one never fails on the other two.
 - **`providers` is a real choice**: an empty or unknown list is refused at load, not silently widened.
+
+## The settings page (and why a bundle needs one written by hand)
+
+The harness renders an automatic form only for its own plugins. A third-party bundle gets **slots**, and the
+one that *is* the plugin page's 设置 tab is `plugins.bundle.config`, keyed by the installed package name:
+
+```js
+slots.inject("plugins.bundle.config", () => slots.register({
+  name: "plugins.bundle.config",
+  key: "sprite-provider",          // the package name, not the plugin id
+  inject: () => ({}),
+}, MyPanel));                       // rendered inside the plugin's 设置 tab
+```
+
+`src/hosts/dsh/client.js` is that panel, hand-written in the harness's module format
+(`window.__ModuleLoader__.load({ id, factory })`, `require("react")`, `require("react/jsx-runtime")`) — no
+bundler, no build step beyond copying the file into `dist/`. It registers four views of one component:
+
+| Slot | Key / id | What it renders |
+|---|---|---|
+| `plugins.bundle.config` | `sprite-provider` | the plugin page's 设置 tab |
+| `plugins.bundle.config` | `dsh-sprite-provider` | same, for a profile that holds the plugin id as the name |
+| `settings.section` | `sprite-provider` | the same panel in the app-level settings list |
+| `plugins.bundle.activation` | `sprite-provider` | the one-line summary in the plugin list |
+
+`package.json` declares it: `"dsh": { "client": { "platform": "web", "inject": [] } }` and
+`"exports": { "./client": "./dist/hosts/dsh/client.js" }`.
+
+Data comes from three host routes, registered on the harness's `connection.fetch` registry (the host never
+talks to a vendor itself):
+
+| Route | Answers |
+|---|---|
+| `GET /api/sprite-provider/config` | the settings, every key masked |
+| `POST /api/sprite-provider/config` | saves a **patch**, merges it into `~/.dsh/sprite-provider.config.json`, returns the merged settings |
+| `POST /api/sprite-provider/test` | `GET <base>/models` with the key: reachable or not, **no image, no bill** |
+
+Precedence is per field: **defaults ← the cordis patch ← that JSON file**. A field the file does not
+mention keeps whatever the patch said, so the page cannot quietly wipe an install that was configured in
+YAML. Every tool call re-reads the file, which is why **saving needs no restart**; a corrupt file is caught
+and the last good settings stay in use (`npm run check:settings` pins all of this down, 47 checks).
 
 ## The three tools
 

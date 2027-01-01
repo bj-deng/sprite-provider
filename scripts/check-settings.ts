@@ -1,0 +1,160 @@
+/**
+ * Offline check for the settings layer — no harness, no key, no network.
+ *
+ * What it pins down: the precedence the panel promises (defaults ← loader config ← the file), that a
+ * field the file does not mention keeps the patch's value, that a save is a merge rather than a
+ * overwrite, that a key never leaves the process unmasked, and that a corrupt file cannot take the
+ * tools down. Every case runs against a temporary file via `SPRITE_PROVIDER_CONFIG`.
+ *
+ * `npm run check:settings`
+ */
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+import {
+  keySource,
+  loadSettings,
+  maskKey,
+  publicSettings,
+  resolveSettings,
+  saveSettings,
+  settingsPath,
+} from "../src/core/settings.js";
+
+interface Check {
+  name: string;
+  ok: boolean;
+  detail?: string;
+}
+
+const checks: Check[] = [];
+function check(name: string, ok: boolean, detail = ""): void {
+  checks.push({ name, ok, detail });
+}
+
+const sha = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+async function main(): Promise<number> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "sprite-settings-"));
+  process.env["SPRITE_PROVIDER_CONFIG"] = path.join(dir, "sprite-provider.config.json");
+  delete process.env["DASHSCOPE_API_KEY"];
+
+  check("path honours SPRITE_PROVIDER_CONFIG", settingsPath() === process.env["SPRITE_PROVIDER_CONFIG"], settingsPath());
+
+  // --- defaults ---------------------------------------------------------------------------------
+  const bare = resolveSettings();
+  check("default providers are qwen + openai-compatible", sha(bare.providers, ["qwen", "openai-compatible"]), bare.providers.join(","));
+  check("default frames 8", bare.sheet.frames === 8, String(bare.sheet.frames));
+  check("default frameSize 128", bare.sheet.frameSize === 128, String(bare.sheet.frameSize));
+  check("default action is empty (free-form)", bare.sheet.action === "", JSON.stringify(bare.sheet.action));
+  check("default alphaFloor 16", bare.sheet.alphaFloor === 16, String(bare.sheet.alphaFloor));
+  check("default align bottom-centroid", bare.sheet.align === "bottom-centroid", bare.sheet.align);
+  check("default timeout 0", bare.timeoutMs === 0, String(bare.timeoutMs));
+
+  // --- the loader config is understood in both spellings -----------------------------------------
+  const fromPatch = resolveSettings({ providers: ["qwen"], dashscopeApiKey: "sk-from-patch", qwenModel: "qwen-image-test", outputDir: "C:/out", timeoutMs: 90000 });
+  check("patch: flat dashscopeApiKey becomes qwen.apiKey", fromPatch.qwen.apiKey === "sk-from-patch", fromPatch.qwen.apiKey);
+  check("patch: qwenModel becomes qwen.model", fromPatch.qwen.model === "qwen-image-test", fromPatch.qwen.model);
+  check("patch: providers respected", sha(fromPatch.providers, ["qwen"]), fromPatch.providers.join(","));
+  check("patch: outputDir respected", fromPatch.outputDir === "C:/out", fromPatch.outputDir);
+  check("patch: timeoutMs respected", fromPatch.timeoutMs === 90000, String(fromPatch.timeoutMs));
+
+  const nested = resolveSettings({ qwen: { apiKey: "sk-nested", baseUrl: "https://x/v1", model: "m" } });
+  check("patch: nested qwen block wins over the flat name", nested.qwen.apiKey === "sk-nested", nested.qwen.apiKey);
+  check("patch: nested baseUrl read", nested.qwen.baseUrl === "https://x/v1", nested.qwen.baseUrl);
+
+  // --- precedence: the file wins per field, and only where it speaks ------------------------------
+  const merged = resolveSettings(
+    { providers: ["qwen"], dashscopeApiKey: "sk-from-patch", outputDir: "C:/patch-out", timeoutMs: 5000 },
+    { qwen: { apiKey: "sk-from-file" }, sheet: { frames: 6 } },
+  );
+  check("file key beats patch key", merged.qwen.apiKey === "sk-from-file", merged.qwen.apiKey);
+  check("file silence keeps the patch's outputDir", merged.outputDir === "C:/patch-out", merged.outputDir);
+  check("file silence keeps the patch's timeoutMs", merged.timeoutMs === 5000, String(merged.timeoutMs));
+  check("file sheet.frames applied", merged.sheet.frames === 6, String(merged.sheet.frames));
+
+  // --- nothing a hand-edited file says can crash a tool call -------------------------------------
+  const junk = resolveSettings({ providers: ["qwen"] }, "not an object");
+  check("a string where an object belongs is ignored", sha(junk.providers, ["qwen"]), junk.providers.join(","));
+  const badValues = resolveSettings(undefined, {
+    providers: ["nope", "qwen"],
+    timeoutMs: "abc",
+    sheet: { frames: -3, frameSize: 0, action: "dance", align: "middle", normalize: "width", alphaFloor: "x" },
+  });
+  check("unknown providers are dropped", sha(badValues.providers, ["qwen"]), badValues.providers.join(","));
+  check("non-numeric timeout falls back to 0", badValues.timeoutMs === 0, String(badValues.timeoutMs));
+  check("frames floored at 1", badValues.sheet.frames === 1, String(badValues.sheet.frames));
+  check("frameSize floored at 8", badValues.sheet.frameSize === 8, String(badValues.sheet.frameSize));
+  check("unknown action becomes empty", badValues.sheet.action === "", JSON.stringify(badValues.sheet.action));
+  check("unknown align falls back", badValues.sheet.align === "bottom-centroid", badValues.sheet.align);
+  check("unknown normalize falls back", badValues.sheet.normalize === "height", badValues.sheet.normalize);
+  check("non-numeric alphaFloor falls back to 16", badValues.sheet.alphaFloor === 16, String(badValues.sheet.alphaFloor));
+
+  // --- a missing file is not an error -------------------------------------------------------------
+  const missing = await loadSettings({ providers: ["qwen"] });
+  check("missing file: load settings still answers", sha(missing.providers, ["qwen"]), missing.providers.join(","));
+
+  // --- save is a merge, and it round-trips --------------------------------------------------------
+  await saveSettings({ qwen: { apiKey: "sk-first" }, sheet: { frames: 4 } });
+  const first = await loadSettings({ providers: ["qwen"] });
+  check("save writes the key", first.qwen.apiKey === "sk-first", first.qwen.apiKey);
+  check("save writes sheet.frames", first.sheet.frames === 4, String(first.sheet.frames));
+
+  await saveSettings({ qwen: { model: "qwen-image-3.5" } });
+  const second = await loadSettings({ providers: ["qwen"] });
+  check("second save keeps the earlier key", second.qwen.apiKey === "sk-first", second.qwen.apiKey);
+  check("second save keeps the earlier frames", second.sheet.frames === 4, String(second.sheet.frames));
+  check("second save adds the model", second.qwen.model === "qwen-image-3.5", second.qwen.model);
+
+  await saveSettings({ qwen: { apiKey: "" } });
+  const cleared = await loadSettings({ providers: ["qwen"] });
+  check("an explicit empty string clears a key", cleared.qwen.apiKey === "", JSON.stringify(cleared.qwen.apiKey));
+
+  const raw = JSON.parse(await readFile(settingsPath(), "utf8")) as Record<string, unknown>;
+  check("the file is plain JSON with the merged shape", typeof raw["qwen"] === "object" && typeof raw["sheet"] === "object",
+    Object.keys(raw).sort().join(","));
+
+  // --- a corrupt file is survived, not obeyed -----------------------------------------------------
+  await writeFile(settingsPath(), "{ this is not json", "utf8");
+  const survived = await loadSettings({ providers: ["qwen"], dashscopeApiKey: "sk-patch" });
+  check("corrupt file: the patch still answers", survived.qwen.apiKey === "sk-patch", survived.qwen.apiKey);
+  await saveSettings({ qwen: { apiKey: "sk-after-corruption" } });
+  const repaired = await loadSettings();
+  check("a save repairs a corrupt file", repaired.qwen.apiKey === "sk-after-corruption", repaired.qwen.apiKey);
+
+  // --- a key never leaves the process unmasked ----------------------------------------------------
+  check("maskKey keeps the prefix and suffix only", maskKey("sk-ws-H.DMDRIEPX.hyrT.abcdefg98bwT6") === "sk-ws-…bwT6",
+    maskKey("sk-ws-H.DMDRIEPX.hyrT.abcdefg98bwT6"));
+  check("maskKey of a short key is opaque", maskKey("short") === "••••", maskKey("short"));
+  check("maskKey of an empty key is empty", maskKey("") === "", JSON.stringify(maskKey("")));
+
+  const settings = resolveSettings(undefined, { qwen: { apiKey: "sk-secret-value-1234" } });
+  const exposed = publicSettings(settings);
+  check("public settings carry the masked key", exposed.qwen.apiKey === "sk-sec…1234", exposed.qwen.apiKey);
+  check("public settings never carry the raw key", !JSON.stringify(exposed).includes("sk-secret-value-1234"));
+  check("public settings name the file", exposed.path === settingsPath(), exposed.path);
+
+  // --- where a key comes from ---------------------------------------------------------------------
+  check("keySource: a saved key reads as panel", keySource(settings, "qwen") === "panel", keySource(settings, "qwen"));
+  process.env["DASHSCOPE_API_KEY"] = "sk-from-env";
+  check("keySource: an env key reads as environment", keySource(resolveSettings(), "qwen") === "environment", keySource(resolveSettings(), "qwen"));
+  delete process.env["DASHSCOPE_API_KEY"];
+  check("keySource: nothing reads as none", keySource(resolveSettings(), "qwen") === "none", keySource(resolveSettings(), "qwen"));
+
+  await rm(dir, { recursive: true, force: true });
+
+  const failed = checks.filter((one) => !one.ok);
+  for (const one of checks) {
+    console.log(`${one.ok ? "PASS" : "FAIL"}  ${one.name}${one.detail ? `  (${one.detail})` : ""}`);
+  }
+  console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
+  return failed.length === 0 ? 0 : 1;
+}
+
+main()
+  .then((code) => process.exit(code))
+  .catch((err: unknown) => {
+    console.error(err);
+    process.exit(1);
+  });
