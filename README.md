@@ -58,16 +58,17 @@ dsh plugin --profile desktop add file:C:\path\to\sprite-provider   # 1. 装包
 | 检查 | 结果 |
 |---|---|
 | `npm run check:plumbing` | 67/67，离线，不花钱 |
-| `npm run check:dsh` | 82/82：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘 |
+| `npm run check:dsh` | 92/92：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘 |
 | `npm run check:sheet` | 93/93：合成图里埋已知空格、已知裁切、已知高度差、已知细长离群帧；两张大图各自缩放到同一个目标身高 |
-| `npm run check:settings` | 52/52：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码 |
+| `npm run check:settings` | 61/61：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码、CLI 区块往返 |
+| `npm run check:cli` | 31/31：用 `node` 冒充解释器，断言参数是一个个数组元素（不过 shell）、退出码/超时/stderr 透传、目录 diff 与 alpha 实测；本机有能 `import sprite_gen` 的 Python 时再跑一遍真实 `capabilities` |
 | 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；单图与图生图亦通 |
 | DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，0.4.0 四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告，4 次计费调用），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；设置页在 GUI 里改帧数、改模型后点保存，`~/.dsh/sprite-provider.config.json` 真的写出来（两次），保存后的插件重载不影响后续调用，Key 打码 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 
 ## 文档
 
-[docs/README.md](docs/README.md) 是索引。先看这三份：[dsh-plugin.md](docs/dsh-plugin.md)（插件契约与安装）· [sprite-sheet.md](docs/sprite-sheet.md)（图集流水线与实测数字）· [openai-compatible.md](docs/openai-compatible.md)（兼容端点）。
+[docs/README.md](docs/README.md) 是索引。先看这四份：[dsh-plugin.md](docs/dsh-plugin.md)（插件契约与安装）· [sprite-sheet.md](docs/sprite-sheet.md)（图集流水线与实测数字）· [openai-compatible.md](docs/openai-compatible.md)（兼容端点）· [sprite-gen-cli.md](docs/sprite-gen-cli.md)（可选的 Python CLI 后端）。
 
 ---
 

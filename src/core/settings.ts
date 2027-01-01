@@ -13,6 +13,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
+import { defaultCli, type CliSettings } from "./cli.js";
 import { ACTION_POSES, type ActionName } from "./poses.js";
 import type { FrameAlign } from "./sheet.js";
 
@@ -40,6 +41,8 @@ export interface SpriteSettings {
   outputDir: string;
   timeoutMs: number;
   sheet: SheetSettings;
+  /** The optional `sprite-gen` Python CLI: where it is, and how long it may take. */
+  cli: CliSettings;
 }
 
 /** Where the keys came from, so the page can say "saved here" instead of lying about an empty box. */
@@ -53,6 +56,7 @@ export function defaultSettings(): SpriteSettings {
     openaiCompatible: { apiKey: "", baseUrl: "", model: "" },
     outputDir: "",
     timeoutMs: 0,
+    cli: defaultCli(),
     sheet: {
       frames: 8,
       frameSize: 128,
@@ -145,6 +149,12 @@ export function resolveSettings(loaderConfig?: unknown, stored?: unknown): Sprit
 
     if (present(src["outputDir"])) out.outputDir = text(src["outputDir"]);
     if (present(src["timeoutMs"])) out.timeoutMs = Math.max(0, num(src["timeoutMs"], out.timeoutMs));
+
+    const cli = (src["cli"] ?? {}) as Record<string, unknown>;
+    if (present(cli["command"])) out.cli.command = text(cli["command"]);
+    if (present(cli["python"])) out.cli.python = text(cli["python"]);
+    if (present(cli["root"])) out.cli.root = text(cli["root"]);
+    if (present(cli["timeoutMs"])) out.cli.timeoutMs = Math.max(0, Math.round(num(cli["timeoutMs"], out.cli.timeoutMs)));
 
     const sheet = (src["sheet"] ?? {}) as Record<string, unknown>;
     if (present(sheet["frames"])) out.sheet.frames = Math.max(1, Math.round(num(sheet["frames"], out.sheet.frames)));
@@ -275,6 +285,7 @@ export interface PublicSettings {
   outputDir: string;
   timeoutMs: number;
   sheet: SheetSettings;
+  cli: CliSettings;
   keySource: Record<ProviderName, KeySource>;
   path: string;
 }
@@ -288,6 +299,7 @@ export function publicSettings(settings: SpriteSettings, stored?: unknown): Publ
     outputDir: settings.outputDir,
     timeoutMs: settings.timeoutMs,
     sheet: { ...settings.sheet },
+    cli: { ...settings.cli },
     keySource: {
       qwen: keySource(settings, stored, "qwen"),
       doubao: keySource(settings, stored, "doubao"),

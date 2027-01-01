@@ -243,7 +243,7 @@ window.__ModuleLoader__.load({
       const [keys, setKeys] = useState({ qwen: "", doubao: "", openaiCompatible: "" });
       // Everything on the page is a foldable card. Groups start folded except the one you came for:
       // the first provider is open, so a fresh install shows a Key box without hunting.
-      const [open, setOpen] = useState({ sheet: false, output: false, advanced: false });
+      const [open, setOpen] = useState({ sheet: false, output: false, cli: false, advanced: false });
       const [openProv, setOpenProv] = useState({ qwen: true, doubao: false, "openai-compatible": false });
       const [busy, setBusy] = useState("");
       const [error, setError] = useState("");
@@ -705,6 +705,101 @@ window.__ModuleLoader__.load({
         ],
       });
 
+      // The optional Python door. It sits after 出图默认值 because it is a second way to draw, not a
+      // provider: a card here can only pass arguments to the vendored CLI, so it shows where that CLI is,
+      // not a key. Everything folded: one line saying whether a CLI was found.
+      const cli = draft.cli || { command: "", python: "", root: "", timeoutMs: 180000 };
+      const cliSummary = cli.command
+        ? "自定义命令"
+        : (cli.root ? cli.root : "自动查找仓库") + (cli.python ? " · " + cli.python : " · 自动选解释器");
+      const cliBody = jsxs("div", {
+        style: S.cardBody,
+        children: [
+          jsx("div", {
+            style: S.caption,
+            children:
+              "可选。仓库里的 sprite-gen Python CLI 作为高级后端：模型可以用 sprite_gen_cli 工具调它的 gen / prepare / compose-atlas 等动词，做本插件核心层没实现的事（色度键透明、朝向检查）。不留空也可以——工具会在仓库里自己找。",
+          }),
+          jsxs("div", {
+            style: S.inline,
+            children: [
+              jsx(Field, {
+                half: true,
+                label: "仓库根目录",
+                hint: "含 sprite_gen/cli.py 的那一层；留空从插件自身向上找",
+                children: jsx("input", {
+                  style: S.input,
+                  placeholder: "如 D:\\code\\sprite-provider",
+                  value: cli.root || "",
+                  onChange: (event) => edit((next) => (next.cli.root = event.target.value)),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "Python 解释器",
+                hint: "留空按平台试 python3 / python / py",
+                children: jsx("input", {
+                  style: S.input,
+                  placeholder: "如 python3 或 venv 里的绝对路径",
+                  value: cli.python || "",
+                  onChange: (event) => edit((next) => (next.cli.python = event.target.value)),
+                }),
+              }),
+            ],
+          }),
+          jsxs("div", {
+            style: S.inline,
+            children: [
+              jsx(Field, {
+                label: "完整命令（覆盖上面两项）",
+                hint: "填了就用它，不再加 -m sprite_gen.cli；适合 pipx / venv 包装脚本",
+                children: jsx("input", {
+                  style: S.input,
+                  placeholder: "如 sprite-gen 或 C:\\venv\\Scripts\\python.exe",
+                  value: cli.command || "",
+                  onChange: (event) => edit((next) => (next.cli.command = event.target.value)),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "单次超时（毫秒）",
+                hint: "0 = 180000",
+                children: jsx("input", {
+                  style: S.input,
+                  value: String(cli.timeoutMs),
+                  onChange: (event) => edit((next) => (next.cli.timeoutMs = event.target.value)),
+                }),
+              }),
+            ],
+          }),
+          jsxs("div", {
+            style: S.actions,
+            children: [
+              jsx("button", {
+                style: S.button,
+                disabled: busy === "cli",
+                onClick: async () => {
+                  setBusy("cli");
+                  setNote("");
+                  try {
+                    // Save first: the host reads the file, not this draft, so an unsaved path would be
+                    // tested as the path it is not.
+                    await save();
+                    setTested(await testProvider("cli"));
+                  } catch (err) {
+                    setTested({ ok: false, provider: "sprite-gen CLI", detail: err.message });
+                  } finally {
+                    setBusy("");
+                  }
+                },
+                children: busy === "cli" ? "检测中…" : "检测 CLI（不花钱）",
+              }),
+              jsx("span", { style: S.caption, children: "只导入包看是否能跑，不出图，不计费" }),
+            ],
+          }),
+        ],
+      });
+
       const onCount = (draft.providers || []).length;
       return jsxs("div", {
         style: S.wrap,
@@ -745,6 +840,14 @@ window.__ModuleLoader__.load({
               jsx("div", { style: S.groupTitle, children: "出图默认值" }),
               card("sheet", "精灵图", sheetSummary, C.fg, sheetBody),
               card("output", "输出与超时", outputSummary, C.dim, outputBody),
+            ],
+          }),
+
+          jsxs("div", {
+            style: S.group,
+            children: [
+              jsx("div", { style: S.groupTitle, children: "高级后端（可选）" }),
+              card("cli", "sprite-gen CLI", cliSummary, cli.command || cli.root ? C.good : C.dim, cliBody),
             ],
           }),
 

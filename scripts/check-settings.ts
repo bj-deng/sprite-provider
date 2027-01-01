@@ -167,12 +167,32 @@ async function main(): Promise<number> {
     publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen,
   );
 
+  // --- the optional CLI block ---------------------------------------------------------------------
+  check("default cli command is empty", bare.cli.command === "", JSON.stringify(bare.cli.command));
+  check("default cli timeout 180000", bare.cli.timeoutMs === 180000, String(bare.cli.timeoutMs));
+  const withCli = resolveSettings(undefined, { cli: { root: " D:/code/sprite-provider ", python: "python3", timeoutMs: 90000 } });
+  check("cli: the file's root is read and trimmed", withCli.cli.root === "D:/code/sprite-provider", withCli.cli.root);
+  check("cli: python read", withCli.cli.python === "python3", withCli.cli.python);
+  check("cli: timeout read", withCli.cli.timeoutMs === 90000, String(withCli.cli.timeoutMs));
+  check("cli: a bad timeout falls back, never NaN", Number.isFinite(resolveSettings(undefined, { cli: { timeoutMs: "abc" } }).cli.timeoutMs));
+  check(
+    "cli: public settings carry the block",
+    publicSettings(withCli).cli.root === "D:/code/sprite-provider",
+    JSON.stringify(publicSettings(withCli).cli),
+  );
+  check("cli: a save merges the block without dropping the rest", (await saveSettings({ cli: { python: "py" } }), (await loadSettings()).cli.python === "py"), (await loadSettings()).cli.python);
+
   // --- the settings path must not drag the native image library in ---------------------------------
   // `sharp` is the one dependency that can be missing or broken on a machine where the rest works; a
   // settings page that cannot load because of it would be a page nobody can use to fix anything.
   const settingsSource = await readFile(new URL("../src/core/settings.ts", import.meta.url), "utf8");
   check("settings: no native image library on the settings path", !/from "sharp"|require\("sharp"\)/.test(settingsSource));
   check("settings: pose scripts come from poses.ts", /from "\.\/poses\.js"/.test(settingsSource));
+  const cliSource = await readFile(new URL("../src/core/cli.ts", import.meta.url), "utf8");
+  check(
+    "settings: the CLI module reaches sharp only on demand",
+    !/^import .*from "sharp";$/m.test(cliSource) && /await import\("sharp"\)/.test(cliSource),
+  );
 
   await rm(dir, { recursive: true, force: true });
 

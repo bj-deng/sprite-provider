@@ -10,7 +10,7 @@
  *
  * `npm run check:dsh`
  */
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -40,6 +40,7 @@ import dshSpriteProvider, {
   type Context,
 } from "../src/hosts/dsh/index.js";
 import { clear, list } from "../src/core/registry.js";
+import { CLI_VERBS } from "../src/core/cli.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -243,6 +244,7 @@ async function main(): Promise<number> {
     const byName = new Map(registered.map((entry) => [entry.definition.name, entry.definition]));
     check("registers generate_image", byName.has("generate_image"), [...byName.keys()].join(","));
     check("registers list_image_providers", byName.has("list_image_providers"));
+    check("registers sprite_gen_cli (the optional Python door)", byName.has("sprite_gen_cli"), [...byName.keys()].join(","));
     check("providers bootstrapped into the registry", list().join(",") === "doubao,openai-compatible,qwen", list().join(","));
 
     // The panel can only offer a vendor it can actually call. Read the card table out of the client
@@ -269,6 +271,40 @@ async function main(): Promise<number> {
         JSON.stringify(["qwen", "doubao", "openai-compatible"]),
       JSON.stringify(parameters.properties?.["provider"]?.enum),
     );
+
+    // The optional CLI tool: its verbs are a closed list, and a verb outside it is refused before
+    // anything is spawned — a model cannot walk this door into `login` or a cloud spend.
+    const cliTool = byName.get("sprite_gen_cli");
+    const cliParameters = (cliTool?.parameters ?? {}) as {
+      required?: string[];
+      properties?: Record<string, { enum?: string[]; items?: { type?: string } }>;
+    };
+    check(
+      "cli tool: verbs are the core's own list",
+      JSON.stringify(cliParameters.properties?.["verb"]?.enum ?? []) === JSON.stringify([...CLI_VERBS]),
+      JSON.stringify(cliParameters.properties?.["verb"]?.enum),
+    );
+    check("cli tool: the verb is required", cliParameters.required?.includes("verb") === true);
+    check("cli tool: arguments are strings, one per element", cliParameters.properties?.["args"]?.items?.type === "string");
+    let badVerbRefused = "";
+    try {
+      await cliTool?.execute({ verb: "login" }, { signal: new AbortController().signal } as never);
+    } catch (err) {
+      badVerbRefused = err instanceof Error ? err.message : String(err);
+    }
+    // Refused by the argument schema before `execute` runs at all — `login` is not merely unwired here.
+    check(
+      "cli tool: a verb outside the list never reaches the CLI",
+      badVerbRefused.includes("expected one of") && badVerbRefused.includes("gen"),
+      badVerbRefused,
+    );
+    let newlineRefused = "";
+    try {
+      await cliTool?.execute({ verb: "gen", args: ["--out", "a\nb"] }, { signal: new AbortController().signal } as never);
+    } catch (err) {
+      newlineRefused = err instanceof Error ? err.message : String(err);
+    }
+    check("cli tool: an argument with a newline is refused", newlineRefused.includes("换行") || newlineRefused.includes("refused"), newlineRefused);
 
     // 3. A model call, end to end through the tool's own execute.
     if (!generate) throw new Error("generate_image was not registered");
@@ -564,6 +600,24 @@ async function main(): Promise<number> {
     check("routes: POST replies with the saved settings", savedBody.ok === true && savedBody.config?.sheet?.frames === 6);
     const onDisk = JSON.parse(await readFile(routeFile, "utf8")) as { sheet?: { frames?: number } };
     check("routes: POST wrote the file", onDisk.sheet?.frames === 6, JSON.stringify(onDisk));
+    // The page's "检测 CLI" button: an explicit command is resolved without spawning anything, so this
+    // asserts the whole hop (route → locateCli → how it was found) on a machine with no Python.
+    const stubPath = path.join(routeDir, "stub.mjs");
+    await writeFile(stubPath, "process.exit(0);\n", "utf8");
+    await configRoute?.fetch({
+      method: "POST",
+      json: async () => ({ patch: { cli: { command: `"${process.execPath}" "${stubPath}"`, timeoutMs: 5000 } } }),
+    });
+    const cliTested = (await conn.routes.get("POST /api/sprite-provider/test")?.fetch({
+      method: "POST",
+      json: async () => ({ provider: "cli" }),
+    })) as Response;
+    const cliTestBody = (await cliTested.json()) as { ok?: boolean; provider?: string; detail?: string };
+    check(
+      "routes: the CLI test answers with how it was found",
+      cliTestBody.ok === true && cliTestBody.provider === "cli" && /设置里指定/.test(cliTestBody.detail ?? ""),
+      cliTestBody.detail,
+    );
     delete process.env.SPRITE_PROVIDER_CONFIG;
     await rm(routeDir, { recursive: true, force: true });
 
@@ -620,6 +674,13 @@ async function main(): Promise<number> {
     check("host: no fetch(", !/\bfetch\s*\(/.test(host));
     check("host: no vendor address", !/https?:\/\/(?!127\.0\.0\.1)/.test(host));
     check("host: no provider transport import", !/from ".*(http|providers)/.test(host));
+    // The Python door lives in `core/cli.ts` and nowhere else: the host hands it an argv, and the only
+    // spawn in this repository says `shell: false`.
+    const cliCore = await readFile(path.join(HERE, "..", "src", "core", "cli.ts"), "utf8");
+    check("cli core: spawns without a shell", /shell:\s*false/.test(cliCore));
+    check("cli core: the only spawn is in core/cli.ts", !/\bspawn(Sync)?\s*\(/.test(host));
+    const panel = await readFile(path.join(HERE, "..", "src", "hosts", "dsh", "client.js"), "utf8");
+    check("panel: a card for the optional CLI", /card\("cli"/.test(panel) && /sprite-gen CLI/.test(panel));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

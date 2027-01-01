@@ -560,7 +560,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       frameSize,
       rows: tags,
       app: "sprite-provider",
-      version: "0.5.0",
+      version: "0.6.0",
     });
     engineJsonFile = path.join(dir, `${stem}-phaser.json`);
     await writeFile(engineJsonFile, `${JSON.stringify(engine, null, 2)}\n`);

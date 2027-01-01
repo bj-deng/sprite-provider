@@ -1,6 +1,6 @@
 {
   "name": "sprite-provider",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "UniImage：把千问等图像模型接成 DeepSeek Harness 里的精灵图工具，带中文设置页",
@@ -25,7 +25,9 @@
     "check:dsh": "tsx scripts/check-dsh.ts",
     "check:sheet": "tsx scripts/check-sheet.ts",
     "verify:sheet": "tsx scripts/verify-sheet.ts",
-    "check:settings": "tsx scripts/check-settings.ts"
+    "verify:cli": "tsx scripts/verify-cli.ts",
+    "check:settings": "tsx scripts/check-settings.ts",
+    "check:cli": "tsx scripts/check-cli.ts"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.21.0",

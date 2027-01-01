@@ -23,6 +23,10 @@
  * (`DASHSCOPE_API_KEY`, `ARK_API_KEY`, `OPENAI_COMPAT_API_KEY`). No key is ever written in this file, and a
  * missing one is the provider's loud `missing-credential`, per call, never a silent fallback.
  */
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
 import Schema from "@deepseek-ai/schemastery";
 
 import { ProviderError } from "../../core/errors.js";
@@ -32,6 +36,16 @@ import { bootstrap } from "../../core/index.js";
 import { defineTool, type ToolDefinition, type ToolExec } from "../../core/tool-def.js";
 import { ACTION_POSES, type ActionName } from "../../core/poses.js";
 import { generateSpriteSheet } from "../../core/sheet-run.js";
+import {
+  CLI_VERBS,
+  CliError,
+  checkVerbArgs,
+  locateCli,
+  measureAlphaPng,
+  runSpriteGen,
+  snapshotDir,
+  type CliVerb,
+} from "../../core/cli.js";
 
 /** The actions a sheet's poses can be scripted from. Named once, so the hint and the schema cannot drift. */
 export const ACTION_NAMES = Object.keys(ACTION_POSES) as ActionName[];
@@ -126,6 +140,9 @@ export const Config: Schema<Config> = Schema.object({
     .default(0)
     .description("Per-request timeout in milliseconds; 0 keeps the provider default."),
 });
+
+/** This file's own directory. The CLI's search starts here, so a packaged plugin finds its own checkout. */
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export const name = "dsh-sprite-provider";
 /** `ctx.tools` must exist before the tools can be registered. */
@@ -308,6 +325,29 @@ interface SheetValue {
   warnings: string[];
 }
 
+/** What the model passes to `sprite_gen_cli`. */
+interface CliArgs {
+  verb: CliVerb;
+  args?: string[];
+  out?: string;
+  timeoutMs?: number;
+}
+
+/** What `sprite_gen_cli` answers: the CLI's own result, plus what appeared and whether it has alpha. */
+interface CliValue {
+  verb: string;
+  command: string;
+  cwd: string;
+  exitCode: number;
+  files: string[];
+  out: string;
+  transparent: boolean;
+  alphaRatio: string;
+  stdout: string;
+  stderr: string;
+  durationMs: number;
+}
+
 /** One row of `list_image_providers`: a registry provider's declared capabilities. */
 interface ProviderCapability {
   name: string;
@@ -426,6 +466,24 @@ function installSettingsRoutes(
               allowNoKey: true,
             });
             return json(200, await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model));
+          }
+          if (wanted === "cli") {
+            // Free by construction: finding the CLI imports its package and stops. Nothing is generated,
+            // so the button on the page can be pressed as often as someone wants.
+            try {
+              const location = await locateCli(now.cli, [HERE]);
+              return json(200, {
+                ok: true,
+                provider: wanted,
+                detail: `找到了：${location.how}（工作目录 ${location.cwd}）。`,
+              });
+            } catch (err) {
+              return json(200, {
+                ok: false,
+                provider: wanted,
+                detail: err instanceof CliError ? `${err.message} ${err.hint}` : err instanceof Error ? err.message : String(err),
+              });
+            }
           }
           return json(200, {
             ok: false,
@@ -943,6 +1001,138 @@ export function apply(ctx: Context, config: Config): void {
             };
           } catch (err) {
             throw new Error(`generate_sprite_sheet failed — ${describe(err)}`);
+          }
+        },
+      }),
+    ),
+  );
+
+  // The optional Python door (task book 阶段五): the vendored `sprite-gen` CLI as a subprocess, for the
+  // verbs this plugin's own core does not implement. It is registered unconditionally — registering
+  // costs nothing and finds nothing until a call asks — and a call that cannot find the CLI says so in
+  // one sentence instead of failing later.
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool<CliArgs, CliValue>({
+        name: "sprite_gen_cli",
+        description:
+          "Advanced, optional: run the vendored sprite-gen Python CLI (a subprocess) for what the native " +
+          "tools do not cover — chroma-key transparency (--alpha-mode chroma), --facing/--handed checks, " +
+          "or its own verbs (prepare, extract, slice-sheet, compose-atlas, preview, inspect, score). For " +
+          "a normal sprite sheet use generate_sprite_sheet instead: it draws, cuts and measures in this " +
+          "plugin, needs no Python, and is the tested path. Verbs that sign in, log out or spend cloud " +
+          "credits are refused by name. `gen` bills one provider call per image, like the native tools. " +
+          "The result is the CLI's own exit code and output plus the files that appeared, and whether the " +
+          "named output PNG really carries alpha. Report the exit code and the files; do not invent them.",
+        parameters: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            verb: { type: "string", enum: [...CLI_VERBS], description: "The sprite-gen subcommand to run." },
+            args: {
+              type: "array",
+              items: { type: "string" },
+              description:
+                "The subcommand's own arguments, one array element each (never a shell string), e.g. " +
+                '["--provider","qwen","--prompt","a grey knight","--out","C:/out/knight.png","--transparent"].',
+            },
+            out: {
+              type: "string",
+              description:
+                "Absolute path of the PNG this call should produce (the same value as --out). Used to " +
+                "measure transparency and to list the files that appeared beside it.",
+            },
+            timeoutMs: {
+              type: "number",
+              description: "How long this call may take. Default: the CLI setting on the page, else 180000.",
+            },
+          },
+          required: ["verb"],
+        },
+        output: {
+          schema: {
+            type: "object",
+            additionalProperties: false,
+            properties: {
+              verb: { type: "string" },
+              command: { type: "string", description: "How the CLI was invoked, for the report." },
+              cwd: { type: "string" },
+              exitCode: { type: "number" },
+              files: { type: "array", items: { type: "string" } },
+              out: { type: "string", description: "The output PNG, or an empty string when none was asked for." },
+              transparent: { type: "boolean" },
+              alphaRatio: { type: "string", description: "How the canvas divides into alpha 0, near-transparent and opaque." },
+              stdout: { type: "string" },
+              stderr: { type: "string" },
+              durationMs: { type: "number" },
+            },
+            required: ["verb", "command", "cwd", "exitCode", "files", "out", "transparent", "alphaRatio", "stdout", "stderr", "durationMs"],
+          },
+          render: (_args, value) => {
+            const lines = [
+              `sprite-gen ${value.verb}: exit ${value.exitCode} in ${(value.durationMs / 1000).toFixed(1)}s (${value.command})`,
+            ];
+            if (value.out !== "") {
+              lines.push(
+                `output: ${value.out} — alpha ${value.transparent ? "yes" : "no"}` +
+                  (value.alphaRatio === "" ? "" : ` — ${value.alphaRatio}`),
+              );
+            }
+            lines.push(value.files.length === 0 ? "files: none appeared" : `files: ${value.files.length} written beside the output`);
+            for (const file of value.files.slice(0, 8)) lines.push(`  ${file}`);
+            if (value.stdout !== "") lines.push(`stdout: ${value.stdout.split("\n").slice(-6).join(" | ")}`);
+            if (value.stderr !== "") lines.push(`stderr: ${value.stderr.split("\n").slice(-6).join(" | ")}`);
+            return [{ type: "text", text: lines.join("\n") }];
+          },
+        },
+        async execute(args, exec) {
+          const violations = checkVerbArgs(args.args);
+          if (!(CLI_VERBS as readonly string[]).includes(args.verb)) {
+            violations.unshift(`verb 必须是 ${CLI_VERBS.join("/")} 之一`);
+          }
+          if (violations.length > 0) throw new Error(`sprite_gen_cli refused — ${violations.join("; ")}`);
+
+          const now = await refresh();
+          const out = (args.out ?? "").trim();
+          const outFile = out === "" ? "" : path.resolve(out);
+          const watch = outFile !== "" ? path.dirname(outFile) : (orUndefined(now.outputDir) ?? "");
+          const before = watch === "" ? [] : snapshotDir(watch);
+          try {
+            const location = await locateCli(now.cli, [HERE]);
+            const outcome = await runSpriteGen(location, args.verb, args.args ?? [], {
+              apiKey: now.qwen.apiKey,
+              timeoutMs: args.timeoutMs ?? now.cli.timeoutMs,
+            });
+            const after = watch === "" ? [] : snapshotDir(watch);
+            const files = after.filter((one) => !before.includes(one));
+            const measured = outFile !== "" && existsSync(outFile) ? await measureAlphaPng(outFile, now.sheet.alphaFloor) : null;
+            if (outcome.timedOut) {
+              throw new Error(`sprite_gen_cli timed out after ${(outcome.durationMs / 1000).toFixed(0)}s — raise timeoutMs or narrow the call`);
+            }
+            return {
+              verb: args.verb,
+              command: `${location.command} ${[...location.prefix, args.verb].join(" ")}`.trim(),
+              cwd: location.cwd,
+              exitCode: outcome.exitCode,
+              files,
+              out: measured === null ? "" : outFile,
+              transparent: measured?.hasAlpha ?? false,
+              // Three numbers, because a still that is 90% veil is not "opaque" and not alpha 0 either.
+              alphaRatio:
+                measured === null || !measured.hasAlpha
+                  ? ""
+                  : `${(measured.fullyTransparent * 100).toFixed(1)}% at alpha 0, ` +
+                    `${(measured.nearTransparent * 100).toFixed(1)}% near-transparent, ` +
+                    `${(measured.opaque * 100).toFixed(1)}% opaque`,
+              stdout: outcome.stdout,
+              stderr: outcome.stderr,
+              durationMs: outcome.durationMs,
+            };
+          } catch (err) {
+            if (err instanceof CliError && err.code === "not-found") {
+              throw new Error(`sprite_gen_cli: ${err.message} ${err.hint}`);
+            }
+            throw new Error(`sprite_gen_cli failed — ${describe(err)}`);
           }
         },
       }),
