@@ -98,6 +98,14 @@ talks to a vendor itself):
 | `POST /api/sprite-provider/config` | saves a **patch**, merges it into `~/.dsh/sprite-provider.config.json`, returns the merged settings |
 | `POST /api/sprite-provider/test` | `GET <base>/models` with the key: reachable or not, **no image, no bill** |
 
+`GET /config` answers with more than what the file holds. Each provider carries the mask of the key a call
+would actually use — file, then the profile's YAML, then the environment variable — plus `apiKeySet` so the
+page can tell "nothing configured" from "configured, and here is a fingerprint of it", and the endpoint and
+model in effect together with `baseUrlInherited` / `modelInherited`. The page draws that mask as text, which
+is why it can be made unselectable (`user-select: none`); an `<input value>` would be copyable. The defaults it
+draws are italic and unsaved: a save sends an endpoint or model only for the boxes someone typed into, so an
+untouched install never pins today's default into the file.
+
 **One path, one registration.** The first version registered `/config` twice — once for `GET`, once for
 `POST`. The registry refuses the second registration on the same path, the route loop caught that refusal to
 keep the rest of the page alive, and the result was a page whose reads worked and whose saves answered

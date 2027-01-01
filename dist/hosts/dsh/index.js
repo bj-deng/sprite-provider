@@ -2544,6 +2544,13 @@ function posesFor(action, frames) {
 
 // src/core/settings.ts
 var PROVIDER_NAMES = ["qwen", "doubao", "openai-compatible"];
+var PROVIDER_DEFAULTS = {
+  qwen: { baseUrl: QWEN_DEFAULT_BASE_URL, model: QWEN_DEFAULT_MODEL },
+  doubao: { baseUrl: DOUBAO_DEFAULT_BASE_URL, model: DOUBAO_DEFAULT_MODEL },
+  // An OpenAI-shaped endpoint is whoever's server it is: the documented root is only a starting point,
+  // and a model name is the server's choice, so there is no default worth filling into that box.
+  "openai-compatible": { baseUrl: OPENAI_COMPAT_DEFAULT_BASE_URL, model: "" }
+};
 function defaultSettings() {
   return {
     providers: ["qwen", "openai-compatible"],
@@ -2714,12 +2721,35 @@ function keySource(settings, stored, provider) {
   const envName = provider === "qwen" ? "DASHSCOPE_API_KEY" : provider === "doubao" ? "ARK_API_KEY" : "OPENAI_COMPAT_API_KEY";
   return lookup(envName).from === "none" ? "none" : "environment";
 }
+function effectiveKey(settings, stored, provider) {
+  const fromFile = rawKey(stored, provider);
+  if (fromFile) return fromFile;
+  const inline = provider === "qwen" ? settings.qwen.apiKey : provider === "doubao" ? settings.doubao.apiKey : settings.openaiCompatible.apiKey;
+  if (inline) return inline;
+  const envName = provider === "qwen" ? "DASHSCOPE_API_KEY" : provider === "doubao" ? "ARK_API_KEY" : "OPENAI_COMPAT_API_KEY";
+  return lookup(envName).value;
+}
+function publicProvider(settings, stored, provider, slot) {
+  const fallback = PROVIDER_DEFAULTS[provider];
+  const key = effectiveKey(settings, stored, provider);
+  return {
+    apiKey: maskKey(key),
+    apiKeySet: key !== "",
+    apiKeySource: keySource(settings, stored, provider),
+    baseUrl: slot.baseUrl || fallback.baseUrl,
+    model: slot.model || fallback.model,
+    baseUrlDefault: fallback.baseUrl,
+    modelDefault: fallback.model,
+    baseUrlInherited: slot.baseUrl === "",
+    modelInherited: slot.model === ""
+  };
+}
 function publicSettings(settings, stored) {
   return {
     providers: [...settings.providers],
-    qwen: { ...settings.qwen, apiKey: maskKey(settings.qwen.apiKey) },
-    doubao: { ...settings.doubao, apiKey: maskKey(settings.doubao.apiKey) },
-    openaiCompatible: { ...settings.openaiCompatible, apiKey: maskKey(settings.openaiCompatible.apiKey) },
+    qwen: publicProvider(settings, stored, "qwen", settings.qwen),
+    doubao: publicProvider(settings, stored, "doubao", settings.doubao),
+    openaiCompatible: publicProvider(settings, stored, "openai-compatible", settings.openaiCompatible),
     outputDir: settings.outputDir,
     timeoutMs: settings.timeoutMs,
     sheet: { ...settings.sheet },
@@ -4310,12 +4340,8 @@ var CONFIG_DEFAULTS = {
 };
 function withDefaults(input) {
   const merged = { ...CONFIG_DEFAULTS, ...input ?? {} };
-  const asked = Array.isArray(merged.providers) ? merged.providers : [];
-  const unknown = asked.filter((one) => !PROVIDER_NAMES2.includes(one));
-  if (unknown.length > 0) {
-    throw new Error(`sprite-provider: unknown provider ${unknown.join(", ")}; known: ${PROVIDER_NAMES2.join(", ")}`);
-  }
-  merged.providers = asked.length > 0 ? asked : [...PROVIDER_NAMES2];
+  const named = PROVIDER_NAMES2.filter((one) => merged.providers.includes(one));
+  merged.providers = named.length > 0 ? named : [...PROVIDER_NAMES2];
   return merged;
 }
 var HERE = path9.dirname(fileURLToPath(import.meta.url));

@@ -816,6 +816,21 @@ async function main(): Promise<number> {
     // "未设置 · 来源：环境变量" read as a contradiction. The line must name the variable instead.
     check("panel: an environment key is named, not called unset",
       /环境变量读取/.test(panel) && !/未设置 · 来源/.test(panel));
+    // A key that is set has to look set. A password box with nothing in it reads as "no credentials"
+    // even when the variable supplies one, so the card shows the mask as text — and as text it can be
+    // made unselectable, which an input's value cannot (2026-01).
+    check("panel: a set key shows as a mask, not as an empty box",
+      /slot\.apiKeySet/.test(panel) && /keyMask/.test(panel) && /userSelect:\s*"none"/.test(panel));
+    check("panel: the masked key is not copyable from the page",
+      !/apiKey.*select\(\)/i.test(panel) && /cursor:\s*"default"/.test(panel.slice(panel.indexOf("keyMask: {"))));
+    // Endpoint and model are filled with what a call would use; the inherited style marks a value nobody
+    // typed, so "default" and "mine" never look alike.
+    check("panel: endpoint and model boxes show the default instead of a placeholder",
+      /inputInherited/.test(panel) && /baseUrlInherited/.test(panel) && /modelInherited/.test(panel));
+    // Showing a default is not the same as storing it: a save sends an endpoint or model only for the
+    // boxes someone typed into, or every untouched install would pin today's default into the file.
+    check("panel: an untouched endpoint is not written into the file",
+      /touched\.current\[id \+ "\.baseUrl"\]/.test(panel) && /touched\.current\[id \+ "\.model"\]/.test(panel));
     const entrySource = await readFile(new URL("../src/hosts/dsh/index.ts", import.meta.url), "utf8");
     // "测试连接" answers one question — would a call work — and a call needs a key, so the verdict leads
     // with whether a key was found and where from, before the endpoint gets a say.

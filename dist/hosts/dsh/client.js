@@ -171,6 +171,23 @@ window.__ModuleLoader__.load({
       badge: { fontSize: "11.5px", whiteSpace: "nowrap" },
       cardSwitch: { display: "flex", alignItems: "center", gap: "6px" },
       cardBody: { display: "flex", flexDirection: "column", gap: "12px", padding: "2px 12px 13px" },
+      // A filled box nobody typed into: same shape as `input`, dimmed, so "this is what a call uses"
+      // and "this is what I typed" never look alike.
+      inputInherited: { color: C.dim, fontStyle: "italic" },
+      // The masked key: text, unselectable, monospaced, on a chip so it reads as a value being shown
+      // rather than a field waiting for input.
+      keyMask: {
+        padding: "7px 10px",
+        border: "1px solid " + C.line,
+        borderRadius: "8px",
+        background: "rgba(127,127,127,.08)",
+        fontFamily: "ui-monospace, monospace",
+        fontSize: "12.5px",
+        letterSpacing: ".02em",
+        userSelect: "none",
+        cursor: "default",
+        wordBreak: "break-all",
+      },
       path: { fontSize: "11.5px", color: C.dim, wordBreak: "break-all", fontFamily: "ui-monospace, monospace" },
     };
 
@@ -279,6 +296,10 @@ window.__ModuleLoader__.load({
       const [error, setError] = useState("");
       const [note, setNote] = useState("");
       const [tested, setTested] = useState(null);
+      // Which endpoint/model boxes a person actually typed into. A save sends only those: the boxes now
+      // show the provider's defaults as their value, and writing those defaults into the file would pin
+      // today's default forever, so an untouched box is left out of the patch entirely.
+      const touched = useRef({});
       const alive = useRef(true);
 
       useEffect(() => {
@@ -345,14 +366,19 @@ window.__ModuleLoader__.load({
           setTested(null);
         }
         try {
+          // Endpoint and model go out only when someone typed into that box. Everything else on the
+          // page is a plain value, so it is sent every time, empty strings included.
+          const endpointPatch = (id, slot) => {
+            const out = {};
+            if (touched.current[id + ".baseUrl"]) out.baseUrl = String((slot && slot.baseUrl) || "").trim();
+            if (touched.current[id + ".model"]) out.model = String((slot && slot.model) || "").trim();
+            return out;
+          };
           const patch = {
             providers: draft.providers,
-            qwen: { baseUrl: draft.qwen.baseUrl, model: draft.qwen.model },
-            doubao: { baseUrl: draft.doubao.baseUrl, model: draft.doubao.model },
-            openaiCompatible: {
-              baseUrl: draft.openaiCompatible.baseUrl,
-              model: draft.openaiCompatible.model,
-            },
+            qwen: endpointPatch("qwen", draft.qwen),
+            doubao: endpointPatch("doubao", draft.doubao),
+            openaiCompatible: endpointPatch("openai-compatible", draft.openaiCompatible),
             outputDir: draft.outputDir,
             timeoutMs: Number(draft.timeoutMs) || 0,
             // The CLI section is part of the same file, so it is part of the same patch. Leaving it out is
@@ -383,6 +409,7 @@ window.__ModuleLoader__.load({
           if (keys.openaiCompatible.trim()) patch.openaiCompatible.apiKey = keys.openaiCompatible.trim();
           const config = await writeConfig(patch);
           setDraft(config);
+          touched.current = {};
           setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
           setNote(quiet ? "" : "已保存。下一次调用生效。");
         } catch (err) {
@@ -407,9 +434,19 @@ window.__ModuleLoader__.load({
         try {
           const answer = await testProvider(provider);
           // The answer carries the config it judged, key source included: the Key line in the card follows
-          // the same read, so a variable set a moment ago appears here without pressing 重新读取.
+          // the same read, so a variable set a moment ago appears here without pressing 重新读取. Only the
+          // provider blocks are adopted, so unsaved edits elsewhere on the page survive the click.
           if (answer && answer.config) {
-            setDraft((one) => (one ? Object.assign({}, one, { keySource: answer.config.keySource }) : answer.config));
+            setDraft((one) =>
+              one
+                ? Object.assign({}, one, {
+                    keySource: answer.config.keySource,
+                    qwen: answer.config.qwen,
+                    doubao: answer.config.doubao,
+                    openaiCompatible: answer.config.openaiCompatible,
+                  })
+                : answer.config,
+            );
           }
           setTested(Object.assign({ slot: provider }, answer));
         } catch (err) {
@@ -426,9 +463,17 @@ window.__ModuleLoader__.load({
           next.providers = on ? list.concat([id]) : list;
         });
       const keyHint = (one) => {
-        const stored = draft[one.slot] && draft[one.slot].apiKey;
-        const source = (draft.keySource && draft.keySource[one.id]) || "none";
-        if (stored) return "已保存 " + stored + " · 来源：" + SOURCE_TEXT[source];
+        const slot = draft[one.slot] || {};
+        const source = slot.apiKeySource || (draft.keySource && draft.keySource[one.id]) || "none";
+        // The mask is what a call would use, whichever of the three places it lives in. "已保存" is kept
+        // for the file only: the file is the one place this page writes, so it is the one place where
+        // that word is true.
+        if (slot.apiKeySet) {
+          if (source === "file") return "已保存 " + slot.apiKey + " · 来源：" + SOURCE_TEXT[source];
+          if (source === "patch") return "来自 profile 配置：" + slot.apiKey + "（文件里没有，保存只写本页的）";
+          if (source === "environment") return "从 " + ENV_NAME[one.id] + " 环境变量读取：" + slot.apiKey + "（文件里不存 Key）";
+          return "";
+        }
         // A line reading "not set" while the source says environment variable is a contradiction: the
         // file has none, the key comes from a variable. Name that variable, and say what to do with none.
         if (source === "environment") return "从 " + ENV_NAME[one.id] + " 环境变量读取，文件里不存 Key";
@@ -492,11 +537,21 @@ window.__ModuleLoader__.load({
                     style: S.field,
                     children: [
                       jsx("label", { style: S.label, children: "API Key" }),
+                      // The mask is shown as text, not as a value inside the box: text can be given
+                      // `user-select: none`, so the page says "a key is set" without becoming a place to
+                      // copy it from. The box below stays for typing a new one.
+                      slot.apiKeySet
+                        ? jsx("div", {
+                            style: S.keyMask,
+                            title: "只显示前 6 位与后 4 位；不能选中复制，页面也不保存完整 Key",
+                            children: slot.apiKey,
+                          })
+                        : null,
                       jsx("input", {
                         style: S.input,
                         type: "password",
                         autoComplete: "off",
-                        placeholder: slot.apiKey ? "留空 = 不改动" : one.keyPlaceholder,
+                        placeholder: slot.apiKeySet ? "换一个 Key（留空 = 不改动）" : one.keyPlaceholder,
                         value: keys[one.keysKey],
                         onChange: (event) => setKeys({ ...keys, [one.keysKey]: event.target.value }),
                       }),
@@ -509,23 +564,29 @@ window.__ModuleLoader__.load({
                       jsx(Field, {
                         half: true,
                         label: "模型",
-                        hint: one.modelHint,
+                        hint: slot.modelInherited ? "默认值，改了就按你填的" : "已自定义",
                         children: jsx("input", {
-                          style: S.input,
+                          style: slot.modelInherited ? S.inputInherited : S.input,
                           placeholder: one.fallback,
                           value: slot.model || "",
-                          onChange: (event) => edit((next) => (next[one.slot].model = event.target.value)),
+                          onChange: (event) => {
+                            touched.current[one.id + ".model"] = true;
+                            edit((next) => (next[one.slot].model = event.target.value));
+                          },
                         }),
                       }),
                       jsx(Field, {
                         half: true,
                         label: "端点（Base URL）",
-                        hint: one.urlHint,
+                        hint: slot.baseUrlInherited ? "默认值，改了就按你填的" : "已自定义",
                         children: jsx("input", {
-                          style: S.input,
+                          style: slot.baseUrlInherited ? S.inputInherited : S.input,
                           placeholder: "https://…",
                           value: slot.baseUrl || "",
-                          onChange: (event) => edit((next) => (next[one.slot].baseUrl = event.target.value)),
+                          onChange: (event) => {
+                            touched.current[one.id + ".baseUrl"] = true;
+                            edit((next) => (next[one.slot].baseUrl = event.target.value));
+                          },
                         }),
                       }),
                     ],

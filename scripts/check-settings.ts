@@ -181,11 +181,75 @@ async function main(): Promise<number> {
     keySource(resolveSettings(), {}, "qwen"),
   );
   delete process.env["DASHSCOPE_API_KEY"];
-  check("keySource: nothing reads as none", keySource(resolveSettings(), {}, "qwen") === "none", keySource(resolveSettings(), {}, "qwen"));
+  // A developer machine may still carry a user-level variable, so "nothing" is only nothing when the
+  // lookup also finds nothing. CI has no such variable; this box does. Same question, asked of whoever
+  // actually holds the answer.
+  const envPresent = lookup("DASHSCOPE_API_KEY").from !== "none";
+  check(
+    "keySource: nothing reads as none only when there is no variable",
+    keySource(resolveSettings(), {}, "qwen") === (envPresent ? "environment" : "none"),
+    keySource(resolveSettings(), {}, "qwen"),
+  );
   check(
     "public settings pass the stored file through",
     publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen === "file",
     publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen,
+  );
+
+  // --- a working install must not look like an empty one --------------------------------------------
+  // A key kept only in the variable used to leave the box blank, so every install that worked looked
+  // like an install with no credentials. The mask of the effective key answers "filled in?" at a glance.
+  process.env["DASHSCOPE_API_KEY"] = "fx-from-env";
+  const envOnly = publicSettings(resolveSettings(), {});
+  check("public settings mask an env key", envOnly.qwen.apiKey === "fx-fro…-env", envOnly.qwen.apiKey);
+  check("public settings say that mask is set", envOnly.qwen.apiKeySet === true, String(envOnly.qwen.apiKeySet));
+  check("public settings name the environment as the source", envOnly.qwen.apiKeySource === "environment",
+    envOnly.qwen.apiKeySource);
+  check("public settings never carry the raw env key", !JSON.stringify(envOnly).includes("fx-from-env"));
+  delete process.env["DASHSCOPE_API_KEY"];
+
+  const blank = publicSettings(resolveSettings(), {});
+  // Whether a box is filled in must agree with where the key came from, on every machine: a developer
+  // box with a user-level variable set and a CI box without one both have to pass, so the assertion is
+  // relational rather than "this box is definitely empty here".
+  const consistent = ["qwen", "doubao", "openai-compatible"].every((one) => {
+    const name = one as "qwen" | "doubao" | "openai-compatible";
+    const slot = one === "qwen" ? blank.qwen : one === "doubao" ? blank.doubao : blank.openaiCompatible;
+    const source = blank.keySource[name];
+    return source === "none" ? slot.apiKey === "" && slot.apiKeySet === false : slot.apiKey !== "" && slot.apiKeySet === true;
+  });
+  check("public settings show a mask exactly when a key exists", consistent,
+    JSON.stringify(["qwen", "doubao", "openai-compatible"].map((one) => {
+      const name = one as "qwen" | "doubao" | "openai-compatible";
+      const slot = one === "qwen" ? blank.qwen : one === "doubao" ? blank.doubao : blank.openaiCompatible;
+      return [name, blank.keySource[name], slot.apiKey];
+    })));
+
+  // Endpoint and model are filled in with what a call would actually use, so an untouched box cannot be
+  // mistaken for a missing one. The inherited flags are what lets the page say "default, not stored".
+  check(
+    "public settings fill the qwen defaults",
+    blank.qwen.baseUrl === "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1" &&
+      blank.qwen.model === "qwen-image-3.5" &&
+      blank.qwen.baseUrlInherited === true &&
+      blank.qwen.modelInherited === true,
+    JSON.stringify([blank.qwen.baseUrl, blank.qwen.model]),
+  );
+  check(
+    "public settings fill the doubao defaults",
+    blank.doubao.baseUrl === "https://ark.cn-beijing.volces.com/api/v3" &&
+      blank.doubao.model === "doubao-seedream-5-5-261028" &&
+      blank.doubao.modelInherited === true,
+    JSON.stringify([blank.doubao.baseUrl, blank.doubao.model]),
+  );
+  const storedUrl = publicSettings(resolveSettings(undefined, { qwen: { baseUrl: "https://fx.local/v1", model: "fx-model" } }));
+  check(
+    "a stored endpoint wins over the default and is not marked inherited",
+    storedUrl.qwen.baseUrl === "https://fx.local/v1" &&
+      storedUrl.qwen.model === "fx-model" &&
+      storedUrl.qwen.baseUrlInherited === false &&
+      storedUrl.qwen.modelInherited === false,
+    JSON.stringify([storedUrl.qwen.baseUrl, storedUrl.qwen.baseUrlInherited]),
   );
 
   // --- a variable set after the app started -------------------------------------------------------

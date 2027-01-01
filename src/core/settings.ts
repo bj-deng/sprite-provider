@@ -14,6 +14,13 @@ import { homedir } from "node:os";
 import path from "node:path";
 
 import { defaultCli, type CliSettings } from "./cli.js";
+import {
+  DOUBAO_DEFAULT_BASE_URL,
+  DOUBAO_DEFAULT_MODEL,
+  OPENAI_COMPAT_DEFAULT_BASE_URL,
+  QWEN_DEFAULT_BASE_URL,
+  QWEN_DEFAULT_MODEL,
+} from "./config.js";
 import { ACTION_POSES, type ActionName } from "./poses.js";
 import type { FrameAlign } from "./sheet.js";
 import { lookup } from "./userenv.js";
@@ -50,6 +57,22 @@ export interface SpriteSettings {
 
 /** Where the keys came from, so the page can say "saved here" instead of lying about an empty box. */
 export type KeySource = "file" | "patch" | "environment" | "none";
+
+/**
+ * What each provider falls back to for endpoint and model.
+ *
+ * The panel shows these as filled-in values rather than as placeholders: an empty box with grey text
+ * inside reads as "nothing set", and a person who has never opened this page cannot tell whether the
+ * plugin is going to call the documented endpoint or fail for lack of one. The same constants the
+ * providers themselves use, so the page cannot drift from the call.
+ */
+export const PROVIDER_DEFAULTS: Record<ProviderName, { baseUrl: string; model: string }> = {
+  qwen: { baseUrl: QWEN_DEFAULT_BASE_URL, model: QWEN_DEFAULT_MODEL },
+  doubao: { baseUrl: DOUBAO_DEFAULT_BASE_URL, model: DOUBAO_DEFAULT_MODEL },
+  // An OpenAI-shaped endpoint is whoever's server it is: the documented root is only a starting point,
+  // and a model name is the server's choice, so there is no default worth filling into that box.
+  "openai-compatible": { baseUrl: OPENAI_COMPAT_DEFAULT_BASE_URL, model: "" },
+};
 
 export function defaultSettings(): SpriteSettings {
   return {
@@ -286,12 +309,51 @@ export function keySource(settings: SpriteSettings, stored: unknown, provider: P
   return lookup(envName).from === "none" ? "none" : "environment";
 }
 
+/**
+ * The key a call would actually use, from the first place that has one.
+ *
+ * The page needs this to answer "is something filled in?" at a glance. Before, a key kept only in the
+ * environment variable left the box empty, so an install that worked looked like an install with no
+ * credentials. Only the mask leaves this function, never the key.
+ */
+function effectiveKey(settings: SpriteSettings, stored: unknown, provider: ProviderName): string {
+  const fromFile = rawKey(stored, provider);
+  if (fromFile) return fromFile;
+  const inline =
+    provider === "qwen" ? settings.qwen.apiKey : provider === "doubao" ? settings.doubao.apiKey : settings.openaiCompatible.apiKey;
+  if (inline) return inline;
+  const envName = provider === "qwen" ? "DASHSCOPE_API_KEY" : provider === "doubao" ? "ARK_API_KEY" : "OPENAI_COMPAT_API_KEY";
+  return lookup(envName).value;
+}
+
+/** One provider as the page sees it: masked key plus what the endpoint and model resolve to. */
+export interface PublicProviderSettings {
+  /** The effective key, masked (`qwen-i…wxyz`). Empty when there is no key at all. */
+  apiKey: string;
+  /** True when the mask is what a call would use, false when the box is genuinely empty. */
+  apiKeySet: boolean;
+  /** Where that key lives: the settings file, the profile's YAML, the environment, or nowhere. */
+  apiKeySource: KeySource;
+  /** The endpoint in effect: what was stored, else the provider's documented default. */
+  baseUrl: string;
+  /** The model in effect: what was stored, else the provider's default. */
+  model: string;
+  /** What the endpoint would be with nothing stored, so the page can mark an untouched box. */
+  baseUrlDefault: string;
+  /** What the model would be with nothing stored (empty when the server chooses). */
+  modelDefault: string;
+  /** True when nothing is stored and the default above is only what a call would fall back to. */
+  baseUrlInherited: boolean;
+  /** True when nothing is stored and the default above is only what a call would fall back to. */
+  modelInherited: boolean;
+}
+
 /** What the settings page is allowed to see: every key masked, plus where each came from. */
 export interface PublicSettings {
   providers: ProviderName[];
-  qwen: { apiKey: string; baseUrl: string; model: string };
-  doubao: { apiKey: string; baseUrl: string; model: string };
-  openaiCompatible: { apiKey: string; baseUrl: string; model: string };
+  qwen: PublicProviderSettings;
+  doubao: PublicProviderSettings;
+  openaiCompatible: PublicProviderSettings;
   outputDir: string;
   timeoutMs: number;
   sheet: SheetSettings;
@@ -300,12 +362,34 @@ export interface PublicSettings {
   path: string;
 }
 
+/** One provider's public view. The defaults are filled in so a box never reads as empty by accident. */
+function publicProvider(
+  settings: SpriteSettings,
+  stored: unknown,
+  provider: ProviderName,
+  slot: { apiKey: string; baseUrl: string; model: string },
+): PublicProviderSettings {
+  const fallback = PROVIDER_DEFAULTS[provider];
+  const key = effectiveKey(settings, stored, provider);
+  return {
+    apiKey: maskKey(key),
+    apiKeySet: key !== "",
+    apiKeySource: keySource(settings, stored, provider),
+    baseUrl: slot.baseUrl || fallback.baseUrl,
+    model: slot.model || fallback.model,
+    baseUrlDefault: fallback.baseUrl,
+    modelDefault: fallback.model,
+    baseUrlInherited: slot.baseUrl === "",
+    modelInherited: slot.model === "",
+  };
+}
+
 export function publicSettings(settings: SpriteSettings, stored?: unknown): PublicSettings {
   return {
     providers: [...settings.providers],
-    qwen: { ...settings.qwen, apiKey: maskKey(settings.qwen.apiKey) },
-    doubao: { ...settings.doubao, apiKey: maskKey(settings.doubao.apiKey) },
-    openaiCompatible: { ...settings.openaiCompatible, apiKey: maskKey(settings.openaiCompatible.apiKey) },
+    qwen: publicProvider(settings, stored, "qwen", settings.qwen),
+    doubao: publicProvider(settings, stored, "doubao", settings.doubao),
+    openaiCompatible: publicProvider(settings, stored, "openai-compatible", settings.openaiCompatible),
     outputDir: settings.outputDir,
     timeoutMs: settings.timeoutMs,
     sheet: { ...settings.sheet },
