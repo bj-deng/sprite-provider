@@ -2,14 +2,20 @@
 /**
  * Follow the upstream project (aldegad/sprite-gen) without the fork drifting into a mess.
  *
- * The rule this enforces: **local `main` is a mirror, never a working branch.** It only ever
- * fast-forwards to `upstream/main`. Our work lives on feature branches, so when upstream moves we
- * merge `main` into the feature branch and deal with conflicts in one place, at one moment.
+ * The rule this enforces: **a dedicated mirror branch points at upstream, and nothing is ever
+ * committed on it.** `main` is left alone — it belongs to the fork (it is what origin/main is), so a
+ * `main` that is also an upstream mirror would be a branch with two owners, and the day one of them
+ * writes to it the fast-forward stops being possible.
+ *
+ *   upstream/main      remote-tracking ref, where upstream actually is (fetched, read-only)
+ *   upstream-mirror    local branch, only ever fast-forwarded to upstream/main, never committed on
+ *   feat/…             our work; upstream lands here as one `git merge upstream-mirror`
  *
  *   node scripts/sync-upstream.mjs            report only: what is new upstream, which of it touches
  *                                             files this branch also touched
- *   node scripts/sync-upstream.mjs --merge    also fast-forward main, then merge main into the current
+ *   node scripts/sync-upstream.mjs --merge     move the mirror up, then merge it into the current
  *                                             branch and list the conflicts if any
+ *   --mirror=<name>                           use another mirror branch name
  *
  * Zero dependencies on purpose: this has to run on a machine that has git and nothing else.
  */
@@ -19,8 +25,10 @@ import process from "node:process";
 const UPSTREAM_NAME = "upstream";
 const UPSTREAM_URL = "https://github.com/aldegad/sprite-gen.git";
 const UPSTREAM_BRANCH = "main";
-const BASE = "354ca26"; // the fork point recorded in the README; only a fallback for the overlap report
+const DEFAULT_MIRROR = "upstream-mirror";
 const WANT_MERGE = process.argv.includes("--merge");
+const mirrorArg = process.argv.find((one) => one.startsWith("--mirror="));
+const MIRROR = mirrorArg ? mirrorArg.slice("--mirror=".length) : DEFAULT_MIRROR;
 
 function git(args, { allowFail = false } = {}) {
   // A repo that needs a credential must fail instead of hanging on a prompt.
@@ -34,6 +42,8 @@ function git(args, { allowFail = false } = {}) {
 }
 
 const lines = (text) => text.split("\n").map((one) => one.trim()).filter(Boolean);
+const upstreamRef = `${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`;
+const exists = (ref) => git(["rev-parse", "--verify", "--quiet", ref], { allowFail: true }).ok;
 
 function ensureRemote() {
   const have = git(["remote", "get-url", UPSTREAM_NAME], { allowFail: true });
@@ -48,92 +58,109 @@ function ensureRemote() {
   }
 }
 
-function currentBranch() {
-  return git(["rev-parse", "--abbrev-ref", "HEAD"]).out;
-}
+const currentBranch = () => git(["rev-parse", "--abbrev-ref", "HEAD"]).out;
 
 function countBetween(a, b) {
   const [left, right] = git(["rev-list", "--left-right", "--count", `${a}...${b}`]).out.split(/\s+/);
-  return { behind: Number(right), ahead: Number(left) };
+  return { ahead: Number(left), behind: Number(right) };
 }
 
-function names(spec) {
-  return new Set(lines(git(["diff", "--name-only", spec], { allowFail: true }).out));
+const names = (spec) => new Set(lines(git(["diff", "--name-only", spec], { allowFail: true }).out));
+
+/** Point the mirror branch at upstream, refusing if anyone committed on it. */
+function moveMirror() {
+  if (!exists(MIRROR)) {
+    git(["branch", MIRROR, upstreamRef]);
+    console.log(`+ 建了镜像分支 ${MIRROR} → ${git(["rev-parse", "--short", upstreamRef]).out}`);
+    return;
+  }
+  if (currentBranch() === MIRROR) {
+    throw new Error(`当前就在 ${MIRROR} 上；这个分支只做上游镜像，先切回功能分支`);
+  }
+  const { ahead } = countBetween(MIRROR, upstreamRef);
+  if (ahead > 0) {
+    throw new Error(
+      `${MIRROR} 有 ${ahead} 个不属于上游的提交，镜像没法再快进。要么把它们挪到功能分支，要么 --mirror=<另一个名字> 换个镜像`,
+    );
+  }
+  const before = git(["rev-parse", "--short", MIRROR]).out;
+  if (git(["rev-parse", MIRROR]).out === git(["rev-parse", upstreamRef]).out) {
+    console.log(`= 镜像分支 ${MIRROR} 已在上游最新（${before}）`);
+    return;
+  }
+  git(["branch", "-f", MIRROR, upstreamRef]);
+  console.log(`→ 镜像分支 ${MIRROR}: ${before} → ${git(["rev-parse", "--short", upstreamRef]).out}`);
 }
 
 function main() {
   ensureRemote();
   console.log(`fetch ${UPSTREAM_NAME}…`);
   git(["fetch", UPSTREAM_NAME, "--prune", "--quiet"], { allowFail: true });
-  if (!git(["rev-parse", "--verify", "--quiet", `${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`], { allowFail: true }).ok) {
-    throw new Error(`拿不到 ${UPSTREAM_NAME}/${UPSTREAM_BRANCH}：检查网络或这个远端是否还存在`);
+  if (!exists(upstreamRef)) {
+    throw new Error(`拿不到 ${upstreamRef}：检查网络或这个远端是否还存在`);
   }
 
   const branch = currentBranch();
-  const base = git(["merge-base", "main", `${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`], { allowFail: true }).out || BASE;
-  const { behind, ahead } = countBetween("main", `${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`);
+  const mirrorAt = exists(MIRROR) ? git(["rev-parse", MIRROR]).out : null;
+  const forkPoint = git(["merge-base", branch, upstreamRef], { allowFail: true }).out;
+  // Before the mirror exists, "behind" is measured from where this branch forked off upstream.
+  const cursor = mirrorAt ?? (forkPoint || upstreamRef);
+  const cursorLabel = mirrorAt ? MIRROR : `分叉点 ${cursor.slice(0, 7)}`;
+  const { behind } = countBetween(cursor, upstreamRef);
+  console.log(`\n上游 ${upstreamRef}：${cursorLabel} 之后还有 ${behind} 个提交`);
+  console.log(`当前分支：${branch}`);
 
-  console.log(`\n上游 ${UPSTREAM_NAME}/${UPSTREAM_BRANCH} 相对本地 main：落后 ${behind} 个提交，本地独有 ${ahead} 个`);
-  console.log(`当前分支：${branch}${branch === "main" ? "（注意：main 只做镜像，不要在这里提交）" : ""}`);
+  if (behind > 0) {
+    console.log("\n上游新增的提交：");
+    for (const one of lines(git(["log", "--oneline", "--no-decorate", `${cursor}..${upstreamRef}`]).out)) {
+      console.log(`  ${one}`);
+    }
 
-  if (behind === 0) {
-    console.log("\n上游没有新提交，不用同步。");
-    return 0;
-  }
-
-  console.log(`\n上游新增的提交：`);
-  for (const one of lines(git(["log", "--oneline", "--no-decorate", `main..${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`]).out)) {
-    console.log(`  ${one}`);
-  }
-
-  // The useful number is not "how many upstream commits", it is "how many of them touch files I touched".
-  const theirs = names(`main...${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`);
-  const ours = names(`${base}..HEAD`);
-  const both = [...theirs].filter((one) => ours.has(one));
-  console.log(`\n上游动了 ${theirs.size} 个文件，本分支自 ${base.slice(0, 7)} 起动了 ${ours.size} 个`);
-  if (both.length === 0) {
-    console.log("两边没有重叠文件，合过来应该是干净的。");
-  } else {
-    console.log(`重叠 ${both.length} 个（合并时可能冲突）：`);
-    for (const one of both.slice(0, 20)) console.log(`  ! ${one}`);
-    if (both.length > 20) console.log(`  … 还有 ${both.length - 20} 个`);
+    // The useful number is not "how many upstream commits", it is "how many of them touch files I touched".
+    const theirs = names(`${cursor}...${upstreamRef}`);
+    const ours = names(forkPoint ? `${forkPoint}..HEAD` : "HEAD");
+    const both = [...theirs].filter((one) => ours.has(one));
+    console.log(`\n上游动了 ${theirs.size} 个文件，本分支自 ${forkPoint ? forkPoint.slice(0, 7) : "?"} 起动了 ${ours.size} 个`);
+    if (both.length === 0) {
+      console.log("两边没有重叠文件，合过来应该是干净的。");
+    } else {
+      console.log(`重叠 ${both.length} 个（合并时可能冲突）：`);
+      for (const one of both.slice(0, 20)) console.log(`  ! ${one}`);
+      if (both.length > 20) console.log(`  … 还有 ${both.length - 20} 个`);
+    }
   }
 
   if (!WANT_MERGE) {
-    console.log("\n只报告，没动分支。要真的同步：npm run sync:upstream -- --merge");
+    if (behind > 0 || !mirrorAt) console.log("\n只报告，没动分支。要真的同步：npm run sync:upstream -- --merge");
+    else console.log("\n上游没有新东西，不用同步。");
     return 0;
   }
-  if (branch === "main") {
-    console.log("\n当前在 main 上，先切到功能分支再跑 --merge。");
+
+  moveMirror();
+
+  if (branch === MIRROR) {
+    console.log(`\n当前在镜像分支上，不在这里合并。切到功能分支再跑 --merge。`);
     return 1;
   }
-  if (ahead > 0) {
-    console.log(`\n本地 main 有 ${ahead} 个不属于上游的提交，不再快进。请先把它们挪到分支上。`);
-    return 1;
+  if (behind === 0 && mirrorAt && git(["merge-base", "--is-ancestor", MIRROR, "HEAD"], { allowFail: true }).ok) {
+    console.log(`\n${branch} 已经包含镜像 ${MIRROR} 的全部内容，不用合并。`);
+    return 0;
   }
 
-  git(["checkout", "--quiet", "main"]);
-  try {
-    git(["merge", "--ff-only", "--quiet", `${UPSTREAM_NAME}/${UPSTREAM_BRANCH}`]);
-    console.log(`\nmain 已快进到 ${git(["rev-parse", "--short", "HEAD"]).out}。`);
-  } finally {
-    git(["checkout", "--quiet", branch]);
-  }
-
-  console.log(`把 main 合进 ${branch}…`);
-  const merge = git(["merge", "--no-edit", "main"], { allowFail: true });
+  console.log(`\n把 ${MIRROR} 合进 ${branch}…`);
+  const merge = git(["merge", "--no-edit", MIRROR], { allowFail: true });
   if (merge.ok) {
     console.log("合并完成，无冲突。");
     console.log("接着做：npm run typecheck && npm run check:dsh && npm run build");
     return 0;
   }
-  const conflicted = lines(git(["diff", "--name-only", "--diff-filter=U"], { allowFail: true }).out);
-  if (conflicted.length === 0) {
+  const conflicts = lines(git(["diff", "--name-only", "--diff-filter=U"], { allowFail: true }).out);
+  if (conflicts.length === 0) {
     console.log(`合并失败：\n${merge.err || merge.out}`);
     return 1;
   }
-  console.log(`\n${conflicted.length} 个文件有冲突，留着让你看：`);
-  for (const one of conflicted) console.log(`  ! ${one}`);
+  console.log(`\n${conflicts.length} 个文件有冲突，留着让你看：`);
+  for (const one of conflicts) console.log(`  ! ${one}`);
   console.log("\n解开后：git add <文件> && git commit，然后 typecheck / check:dsh / build。想放弃：git merge --abort");
   return 2;
 }
