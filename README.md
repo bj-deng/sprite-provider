@@ -45,6 +45,8 @@
 
 1. 插件页 → **添加插件** → **安装第三方插件**，在「包名或地址」里填**本地目录路径**（也接受 npm 包名或 Git 仓库地址），点**安装** → **立即启用**。
 2. 插件页出现 `sprite-provider`、组件 `dsh-sprite-provider` 运行中，工具里就有它了。
+3. **配一个 Key**。装完不自带凭据，没有 Key 时第一次出图会直接报 `qwen: no API key. Set DASHSCOPE_API_KEY in the environment, or pass apiKey in the …`（缺 Key 是硬错误，不会悄悄回退）。千问用变量 `DASHSCOPE_API_KEY`：在 PowerShell 里 `setx DASHSCOPE_API_KEY "sk-..."`（写进用户环境），然后回设置页点「重新读取」→「测试连接」，出现 `✓ qwen：Key 已读到（环境变量 DASHSCOPE_API_KEY）；端点与 Key 都能用` 即通，不必重启 Harness。也可以不设变量，直接在「维护」卡里填 Key，页面上按 `qwen-i…wxyz` 掩码回显并标出来源。豆包（火山方舟）用 `ARK_API_KEY`，OpenAI 兼容端点用自己的 Key（本地服务随便填即可）。
+4. 「模型服务」卡片决定注册哪些适配器：注册本身不需要 Key，所以三个默认全注册，缺 Key 的那个只在你真的调它时才报错。只保留你实际有 Key 的适配器更省心，`list_image_providers` 里也不会出现用不了的后端——注意三个全部取消勾选会回到「三个都注册」的默认。
 
 包就是编译好的 `dist`，**运行时零依赖**：`gifenc`、PNG 编解码、配置默认值全在入口文件里（代码 200 KB）。因此安装只是把目录放进去，`pnpm` 只记一个 `+1`，实测 **1.6 秒**；不需要 `node_modules`，也不需要下载任何东西。
 
