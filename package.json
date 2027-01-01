@@ -39,7 +39,8 @@
     "dist",
     "cordis.patch.yml",
     "README.md",
-    "docs/dsh-plugin.md"
+    "docs/dsh-plugin.md",
+    "docs/sprite-sheet.md"
   ],
   "keywords": [
     "dsh-plugin",
