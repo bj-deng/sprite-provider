@@ -827,6 +827,11 @@ async function main(): Promise<number> {
     // typed, so "default" and "mine" never look alike.
     check("panel: endpoint and model boxes show the default instead of a placeholder",
       /inputInherited/.test(panel) && /baseUrlInherited/.test(panel) && /modelInherited/.test(panel));
+    // A file written by an older version holds the default value spelled out. Calling that "已自定义" reads
+    // as if the user had chosen it, so a stored value equal to its default says so instead.
+    check("panel: a stored value equal to the default is not called custom",
+      /与默认值相同（已保存）/.test(panel)
+        && (panel.match(/"与默认值相同（已保存）"/g) ?? []).length === 2);
     // Showing a default is not the same as storing it: a save sends an endpoint or model only for the
     // boxes someone typed into, or every untouched install would pin today's default into the file.
     check("panel: an untouched endpoint is not written into the file",

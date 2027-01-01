@@ -564,7 +564,11 @@ window.__ModuleLoader__.load({
                       jsx(Field, {
                         half: true,
                         label: "模型",
-                        hint: slot.modelInherited ? "默认值，改了就按你填的" : "已自定义",
+                        hint: slot.modelInherited
+                          ? "默认值，改了就按你填的"
+                          : slot.model && slot.model === slot.modelDefault
+                            ? "与默认值相同（已保存）"
+                            : "已自定义",
                         children: jsx("input", {
                           style: slot.modelInherited ? S.inputInherited : S.input,
                           placeholder: one.fallback,
@@ -578,7 +582,11 @@ window.__ModuleLoader__.load({
                       jsx(Field, {
                         half: true,
                         label: "端点（Base URL）",
-                        hint: slot.baseUrlInherited ? "默认值，改了就按你填的" : "已自定义",
+                        hint: slot.baseUrlInherited
+                          ? "默认值，改了就按你填的"
+                          : slot.baseUrl && slot.baseUrl === slot.baseUrlDefault
+                            ? "与默认值相同（已保存）"
+                            : "已自定义",
                         children: jsx("input", {
                           style: slot.baseUrlInherited ? S.inputInherited : S.input,
                           placeholder: "https://…",
