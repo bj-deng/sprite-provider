@@ -1,11 +1,16 @@
 {
   "name": "sprite-provider",
   "version": "0.8.0",
-  "private": true,
   "type": "module",
   "description": "UniImage：把千问等图像模型接成 DeepSeek Harness 里的精灵图工具，带中文设置页",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bj-deng/sprite-provider.git"
+  },
+  "homepage": "https://github.com/bj-deng/sprite-provider",
   "main": "./dist/hosts/dsh/index.js",
-  "types": "./dist/hosts/dsh/index.d.ts",
+  "types": "./dist/hosts/dsh/index.js",
   "exports": {
     ".": "./dist/hosts/dsh/index.js",
     "./client": "./dist/hosts/dsh/client.js",
