@@ -86,10 +86,22 @@ talks to a vendor itself):
 | `POST /api/sprite-provider/config` | saves a **patch**, merges it into `~/.dsh/sprite-provider.config.json`, returns the merged settings |
 | `POST /api/sprite-provider/test` | `GET <base>/models` with the key: reachable or not, **no image, no bill** |
 
+**One path, one registration.** The first version registered `/config` twice — once for `GET`, once for
+`POST`. The registry refuses the second registration on the same path, the route loop caught that refusal to
+keep the rest of the page alive, and the result was a page whose reads worked and whose saves answered
+`not found`: `saveSettings` never ran, the file was never written, and the panel's fallback re-read the old
+in-memory values and reported success. The fix is boring and the test is not: `check:dsh` now runs a fake
+`connection.fetch` that throws on a duplicate path+method pair, and asserts the `POST` really lands in the
+settings file.
+
+Saving then splits in two, because a save may need to re-register providers (a key changed) or may not (a
+frame count changed). The reply is built from the file just written and returned first; a provider-level
+change re-registers 400 ms later, off the reply path.
+
 Precedence is per field: **defaults ← the cordis patch ← that JSON file**. A field the file does not
 mention keeps whatever the patch said, so the page cannot quietly wipe an install that was configured in
 YAML. Every tool call re-reads the file, which is why **saving needs no restart**; a corrupt file is caught
-and the last good settings stay in use (`npm run check:settings` pins all of this down, 47 checks).
+and the last good settings stay in use (`npm run check:settings` pins all of this down, 52 checks).
 
 ## The three tools
 
