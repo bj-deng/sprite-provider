@@ -136,11 +136,43 @@ async function main(): Promise<number> {
   check("public settings name the file", exposed.path === settingsPath(), exposed.path);
 
   // --- where a key comes from ---------------------------------------------------------------------
-  check("keySource: a saved key reads as panel", keySource(settings, "qwen") === "panel", keySource(settings, "qwen"));
+  // The mask looks the same whichever door a key came through, so the page has to say which one it was.
+  const fromFile = { qwen: { apiKey: "sk-in-the-file" } };
+  check(
+    "keySource: the settings file reads as file",
+    keySource(settings, fromFile, "qwen") === "file",
+    keySource(settings, fromFile, "qwen"),
+  );
+  check(
+    "keySource: a key only the patch knows reads as patch",
+    keySource(settings, {}, "qwen") === "patch",
+    keySource(settings, {}, "qwen"),
+  );
+  check(
+    "keySource: a flat patch key counts too",
+    keySource(settings, { dashscopeApiKey: "sk-flat" }, "qwen") === "file",
+    keySource(settings, { dashscopeApiKey: "sk-flat" }, "qwen"),
+  );
   process.env["DASHSCOPE_API_KEY"] = "sk-from-env";
-  check("keySource: an env key reads as environment", keySource(resolveSettings(), "qwen") === "environment", keySource(resolveSettings(), "qwen"));
+  check(
+    "keySource: an env key reads as environment",
+    keySource(resolveSettings(), {}, "qwen") === "environment",
+    keySource(resolveSettings(), {}, "qwen"),
+  );
   delete process.env["DASHSCOPE_API_KEY"];
-  check("keySource: nothing reads as none", keySource(resolveSettings(), "qwen") === "none", keySource(resolveSettings(), "qwen"));
+  check("keySource: nothing reads as none", keySource(resolveSettings(), {}, "qwen") === "none", keySource(resolveSettings(), {}, "qwen"));
+  check(
+    "public settings pass the stored file through",
+    publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen === "file",
+    publicSettings(resolveSettings(undefined, fromFile), fromFile).keySource.qwen,
+  );
+
+  // --- the settings path must not drag the native image library in ---------------------------------
+  // `sharp` is the one dependency that can be missing or broken on a machine where the rest works; a
+  // settings page that cannot load because of it would be a page nobody can use to fix anything.
+  const settingsSource = await readFile(new URL("../src/core/settings.ts", import.meta.url), "utf8");
+  check("settings: no native image library on the settings path", !/from "sharp"|require\("sharp"\)/.test(settingsSource));
+  check("settings: pose scripts come from poses.ts", /from "\.\/poses\.js"/.test(settingsSource));
 
   await rm(dir, { recursive: true, force: true });
 

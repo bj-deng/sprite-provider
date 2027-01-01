@@ -30,7 +30,7 @@ import { loadOpenAICompatibleConfig, loadQwenConfig } from "../../core/config.js
 import { probeModels } from "../../core/probe.js";
 import { bootstrap } from "../../core/index.js";
 import { defineTool, type ToolDefinition, type ToolExec } from "../../core/tool-def.js";
-import { ACTION_POSES, type ActionName } from "../../core/sheet.js";
+import { ACTION_POSES, type ActionName } from "../../core/poses.js";
 import { generateSpriteSheet } from "../../core/sheet-run.js";
 
 /** The actions a sheet's poses can be scripted from. Named once, so the hint and the schema cannot drift. */
@@ -57,6 +57,7 @@ import { list, resolve } from "../../core/registry.js";
 import {
   loadSettings,
   publicSettings,
+  readStoredSettings,
   resolveSettings,
   saveSettings,
   type ProviderName as SettingsProvider,
@@ -315,7 +316,8 @@ function installSettingsRoutes(
   ctx: Context,
   current: () => SpriteSettings,
   refresh: () => Promise<SpriteSettings>,
-): void {
+  stored: () => unknown,
+) {
   const connect = (): (() => void) | undefined => {
     let conn: unknown;
     try {
@@ -344,7 +346,7 @@ function installSettingsRoutes(
       path: "/api/sprite-provider/config",
       methods: ["GET"],
       requestBody: "buffered",
-      fetch: async () => json(200, { ok: true, config: publicSettings(current()) }),
+      fetch: async () => json(200, { ok: true, config: publicSettings(current(), stored()) }),
     });
 
     add({
@@ -363,7 +365,7 @@ function installSettingsRoutes(
         try {
           await saveSettings(patch);
           await refresh();
-          return json(200, { ok: true, config: publicSettings(current()) });
+          return json(200, { ok: true, config: publicSettings(current(), stored()) });
         } catch (err) {
           return json(500, { ok: false, error: err instanceof Error ? err.message : String(err) });
         }
@@ -448,12 +450,14 @@ function installSettingsRoutes(
 export function apply(ctx: Context, config: Config): void {
   // Seed synchronously from the loader config, then let `~/.dsh/sprite-provider.config.json` win:
   // the settings page writes that file, and every call re-reads it, so a save needs no restart.
-  let settings: SpriteSettings = resolveSettings(config);
+  let raw: unknown = {};
+  let settings: SpriteSettings = resolveSettings(config, raw);
   registerSettings(settings);
 
   const refresh = async (): Promise<SpriteSettings> => {
     try {
-      settings = await loadSettings(config);
+      raw = await readStoredSettings();
+      settings = resolveSettings(config, raw);
       registerSettings(settings);
     } catch {
       // An unreadable, hand-edited file must not take the tools down: keep the last good settings.
@@ -462,7 +466,7 @@ export function apply(ctx: Context, config: Config): void {
   };
   void refresh();
 
-  installSettingsRoutes(ctx, () => settings, refresh);
+  installSettingsRoutes(ctx, () => settings, refresh, () => raw);
 
   ctx.effect(() =>
     ctx.tools.register(

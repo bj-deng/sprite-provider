@@ -128,10 +128,26 @@ window.__ModuleLoader__.load({
     ];
 
     const SOURCE_TEXT = {
-      panel: "这一页里保存的",
-      environment: "环境变量里的",
+      file: "存在本机设置文件里的",
+      patch: "写在 profile 的 YAML 里的",
+      environment: "来自环境变量的",
       none: "还没有",
     };
+
+    // A save reloads the plugin (the host re-registers the providers), and for a moment its route is
+    // gone. The page must not answer that gap with "读不到设置" — it waits, and only then gives up.
+    async function readConfigPatiently(tries) {
+      let lastError;
+      for (let attempt = 0; attempt < (tries || 8); attempt++) {
+        try {
+          return await readConfig();
+        } catch (err) {
+          lastError = err;
+          await new Promise((resolve) => setTimeout(resolve, 250 + attempt * 150));
+        }
+      }
+      throw lastError;
+    }
 
     function copyWith(root, mutate) {
       const next = JSON.parse(JSON.stringify(root));
@@ -161,7 +177,7 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         alive.current = true;
-        readConfig()
+        readConfigPatiently()
           .then((config) => {
             if (alive.current) setDraft(config);
           })
@@ -177,14 +193,37 @@ window.__ModuleLoader__.load({
         setDraft((current) => (current ? copyWith(current, mutate) : current));
       }, []);
 
+      const reload = async () => {
+        setBusy("reload");
+        setError("");
+        try {
+          setDraft(await readConfigPatiently(12));
+        } catch (err) {
+          setError(err.message);
+        } finally {
+          setBusy("");
+        }
+      };
+
       if (error) {
         return jsxs("div", {
           style: S.wrap,
           children: [
             jsx("div", { style: { ...S.note, color: C.bad }, children: "读不到设置：" + error }),
-            jsx("div", {
-              style: S.caption,
-              children: "插件可能没在运行，或版本早于设置页（0.2.0 起）。插件页的开关需要是开着的。",
+            jsxs("div", {
+              style: S.actions,
+              children: [
+                jsx("button", {
+                  style: S.primary,
+                  disabled: busy === "reload",
+                  onClick: reload,
+                  children: busy === "reload" ? "重新读取中…" : "再读一次",
+                }),
+                jsx("span", {
+                  style: S.caption,
+                  children: "插件可能正在重新加载，或插件页的开关是关着的。",
+                }),
+              ],
             }),
           ],
         });
@@ -226,7 +265,14 @@ window.__ModuleLoader__.load({
           setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
           setNote("已保存，下一次出图就用新设置——不用重启。");
         } catch (err) {
-          setError(err.message);
+          // The write may have landed and only the reply been lost: read back before claiming failure.
+          try {
+            setDraft(await readConfigPatiently(6));
+            setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+            setNote("已保存（回复没回来，但设置已经读到了），下一次出图就用新设置。");
+          } catch {
+            setError(err.message);
+          }
         } finally {
           setBusy("");
         }

@@ -13,7 +13,8 @@ import { chmod, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 
-import { ACTION_POSES, type ActionName, type FrameAlign } from "./sheet.js";
+import { ACTION_POSES, type ActionName } from "./poses.js";
+import type { FrameAlign } from "./sheet.js";
 
 export const PROVIDER_NAMES = ["qwen", "doubao", "openai-compatible"] as const;
 export type ProviderName = (typeof PROVIDER_NAMES)[number];
@@ -42,7 +43,7 @@ export interface SpriteSettings {
 }
 
 /** Where the keys came from, so the page can say "saved here" instead of lying about an empty box. */
-export type KeySource = "panel" | "config" | "environment" | "none";
+export type KeySource = "file" | "patch" | "environment" | "none";
 
 export function defaultSettings(): SpriteSettings {
   return {
@@ -222,16 +223,33 @@ export function maskKey(key: string): string {
   return `${trimmed.slice(0, 6)}…${trimmed.slice(-4)}`;
 }
 
-/** Where a provider's key would come from, in the order the provider itself looks. */
-export function keySource(settings: SpriteSettings, provider: ProviderName): KeySource {
+/** The key a raw settings object (the file, or the loader config) names for one provider. */
+function rawKey(raw: unknown, provider: ProviderName): string {
+  if (!raw || typeof raw !== "object") return "";
+  const src = raw as Record<string, unknown>;
+  const block = (src[provider === "openai-compatible" ? "openaiCompatible" : provider] ?? {}) as Record<string, unknown>;
+  if (present(block["apiKey"])) return text(block["apiKey"]);
+  const flat = provider === "qwen" ? "dashscopeApiKey" : provider === "doubao" ? "doubaoApiKey" : "openaiCompatibleApiKey";
+  return text(src[flat]);
+}
+
+/**
+ * Where a provider's key would come from, in the order the provider itself looks.
+ *
+ * The distinction matters on the page: "saved on this page" and "written in the profile's YAML" look
+ * identical in a mask, and a person who thinks they cleared a key in the panel should not be told the
+ * panel holds one when the patch does.
+ */
+export function keySource(settings: SpriteSettings, stored: unknown, provider: ProviderName): KeySource {
+  if (rawKey(stored, provider)) return "file";
   const inline =
     provider === "qwen" ? settings.qwen.apiKey : provider === "doubao" ? settings.doubao.apiKey : settings.openaiCompatible.apiKey;
-  if (inline) return "panel";
+  if (inline) return "patch";
   const envName = provider === "qwen" ? "DASHSCOPE_API_KEY" : provider === "doubao" ? "ARK_API_KEY" : "OPENAI_COMPAT_API_KEY";
   return (process.env[envName] ?? "").trim() ? "environment" : "none";
 }
 
-/** What the settings page gets: every field, keys masked. */
+/** What the settings page is allowed to see: every key masked, plus where each came from. */
 export interface PublicSettings {
   providers: ProviderName[];
   qwen: { apiKey: string; baseUrl: string; model: string };
@@ -244,7 +262,7 @@ export interface PublicSettings {
   path: string;
 }
 
-export function publicSettings(settings: SpriteSettings): PublicSettings {
+export function publicSettings(settings: SpriteSettings, stored?: unknown): PublicSettings {
   return {
     providers: [...settings.providers],
     qwen: { ...settings.qwen, apiKey: maskKey(settings.qwen.apiKey) },
@@ -254,9 +272,9 @@ export function publicSettings(settings: SpriteSettings): PublicSettings {
     timeoutMs: settings.timeoutMs,
     sheet: { ...settings.sheet },
     keySource: {
-      qwen: keySource(settings, "qwen"),
-      doubao: keySource(settings, "doubao"),
-      "openai-compatible": keySource(settings, "openai-compatible"),
+      qwen: keySource(settings, stored, "qwen"),
+      doubao: keySource(settings, stored, "doubao"),
+      "openai-compatible": keySource(settings, stored, "openai-compatible"),
     },
     path: settingsPath(),
   };
