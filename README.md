@@ -78,6 +78,7 @@
 | 一键安装（本地目录 = 软链） | 0.8.0 去掉全部运行时依赖后在插件页装回：`v0.8.0`、组件运行中、四张设置卡照常渲染，**重启后**依然如此；「测试连接」回报 `✓ qwen：Key 已读到（环境变量 DASHSCOPE_API_KEY）；端点与 Key 都能用（模型 qwen-image-3.5）`。安装耗时按同一套 pnpm 复测：`Packages: +1`、`Done in 1.6s`（0.7.x 带 `sharp` 时是 `+3` / `24.2s`） |
 | Key 走环境变量，且设完不用重启 | `dashscopeApiKey: ""` + 用户级 `DASHSCOPE_API_KEY`：patch 文件里一个 Key 都不剩；直接打 `GET /compatible-mode/v1/models` 返回 200；插件页按变量名回显来源；`~/.dsh/sprite-provider.config.json` 里不含 Key。再用「进程环境里没有这个变量」的 Harness 启动一次（`Start-Process` 前不注入），设置页仍显示来源、`loadQwenConfig()` 仍拿到完整长度的 Key —— 说明是从用户环境实时读到的，不是启动快照 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
+| 第三方实测（公开） | 在 Harness 官方 Discussions 发过一份兼容性报告：`deepseek-ai/deepseek-harness` Discussion #17233（dsh `0.4.0-rc.2` + `v0.8.1`，附两张真机图集原图）。dsh.so 的版本兼容矩阵会并入这类报告 |
 
 ## 文档
 
