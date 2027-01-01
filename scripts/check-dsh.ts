@@ -246,7 +246,7 @@ async function main(): Promise<number> {
     })();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+  const baseUrl = `http://${(server.address() as AddressInfo).address}:${(server.address() as AddressInfo).port}/v1`;
   const workDir = await mkdtemp(path.join(os.tmpdir(), "dsh-sprite-provider-"));
 
   try {

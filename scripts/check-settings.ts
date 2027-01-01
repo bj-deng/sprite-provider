@@ -55,23 +55,23 @@ async function main(): Promise<number> {
   check("default timeout 0", bare.timeoutMs === 0, String(bare.timeoutMs));
 
   // --- the loader config is understood in both spellings -----------------------------------------
-  const fromPatch = resolveSettings({ providers: ["qwen"], dashscopeApiKey: "sk-from-patch", qwenModel: "qwen-image-test", outputDir: "C:/out", timeoutMs: 90000 });
-  check("patch: flat dashscopeApiKey becomes qwen.apiKey", fromPatch.qwen.apiKey === "sk-from-patch", fromPatch.qwen.apiKey);
+  const fromPatch = resolveSettings({ providers: ["qwen"], dashscopeApiKey: "fx-from-patch", qwenModel: "qwen-image-test", outputDir: "C:/out", timeoutMs: 90000 });
+  check("patch: flat dashscopeApiKey becomes qwen.apiKey", fromPatch.qwen.apiKey === "fx-from-patch", fromPatch.qwen.apiKey);
   check("patch: qwenModel becomes qwen.model", fromPatch.qwen.model === "qwen-image-test", fromPatch.qwen.model);
   check("patch: providers respected", sha(fromPatch.providers, ["qwen"]), fromPatch.providers.join(","));
   check("patch: outputDir respected", fromPatch.outputDir === "C:/out", fromPatch.outputDir);
   check("patch: timeoutMs respected", fromPatch.timeoutMs === 90000, String(fromPatch.timeoutMs));
 
-  const nested = resolveSettings({ qwen: { apiKey: "sk-nested", baseUrl: "https://x/v1", model: "m" } });
-  check("patch: nested qwen block wins over the flat name", nested.qwen.apiKey === "sk-nested", nested.qwen.apiKey);
+  const nested = resolveSettings({ qwen: { apiKey: "fx-nested", baseUrl: "https://x/v1", model: "m" } });
+  check("patch: nested qwen block wins over the flat name", nested.qwen.apiKey === "fx-nested", nested.qwen.apiKey);
   check("patch: nested baseUrl read", nested.qwen.baseUrl === "https://x/v1", nested.qwen.baseUrl);
 
   // --- precedence: the file wins per field, and only where it speaks ------------------------------
   const merged = resolveSettings(
-    { providers: ["qwen"], dashscopeApiKey: "sk-from-patch", outputDir: "C:/patch-out", timeoutMs: 5000 },
-    { qwen: { apiKey: "sk-from-file" }, sheet: { frames: 6 } },
+    { providers: ["qwen"], dashscopeApiKey: "fx-from-patch", outputDir: "C:/patch-out", timeoutMs: 5000 },
+    { qwen: { apiKey: "fx-from-file" }, sheet: { frames: 6 } },
   );
-  check("file key beats patch key", merged.qwen.apiKey === "sk-from-file", merged.qwen.apiKey);
+  check("file key beats patch key", merged.qwen.apiKey === "fx-from-file", merged.qwen.apiKey);
   check("file silence keeps the patch's outputDir", merged.outputDir === "C:/patch-out", merged.outputDir);
   check("file silence keeps the patch's timeoutMs", merged.timeoutMs === 5000, String(merged.timeoutMs));
   check("file sheet.frames applied", merged.sheet.frames === 6, String(merged.sheet.frames));
@@ -105,14 +105,14 @@ async function main(): Promise<number> {
   check("missing file: load settings still answers", sha(missing.providers, ["qwen"]), missing.providers.join(","));
 
   // --- save is a merge, and it round-trips --------------------------------------------------------
-  await saveSettings({ qwen: { apiKey: "sk-first" }, sheet: { frames: 4 } });
+  await saveSettings({ qwen: { apiKey: "fx-first" }, sheet: { frames: 4 } });
   const first = await loadSettings({ providers: ["qwen"] });
-  check("save writes the key", first.qwen.apiKey === "sk-first", first.qwen.apiKey);
+  check("save writes the key", first.qwen.apiKey === "fx-first", first.qwen.apiKey);
   check("save writes sheet.frames", first.sheet.frames === 4, String(first.sheet.frames));
 
   await saveSettings({ qwen: { model: "qwen-image-3.5" } });
   const second = await loadSettings({ providers: ["qwen"] });
-  check("second save keeps the earlier key", second.qwen.apiKey === "sk-first", second.qwen.apiKey);
+  check("second save keeps the earlier key", second.qwen.apiKey === "fx-first", second.qwen.apiKey);
   check("second save keeps the earlier frames", second.sheet.frames === 4, String(second.sheet.frames));
   check("second save adds the model", second.qwen.model === "qwen-image-3.5", second.qwen.model);
 
@@ -135,11 +135,11 @@ async function main(): Promise<number> {
 
   // --- a corrupt file is survived, not obeyed -----------------------------------------------------
   await writeFile(settingsPath(), "{ this is not json", "utf8");
-  const survived = await loadSettings({ providers: ["qwen"], dashscopeApiKey: "sk-patch" });
-  check("corrupt file: the patch still answers", survived.qwen.apiKey === "sk-patch", survived.qwen.apiKey);
-  await saveSettings({ qwen: { apiKey: "sk-after-corruption" } });
+  const survived = await loadSettings({ providers: ["qwen"], dashscopeApiKey: "fx-patch" });
+  check("corrupt file: the patch still answers", survived.qwen.apiKey === "fx-patch", survived.qwen.apiKey);
+  await saveSettings({ qwen: { apiKey: "fx-after-corruption" } });
   const repaired = await loadSettings();
-  check("a save repairs a corrupt file", repaired.qwen.apiKey === "sk-after-corruption", repaired.qwen.apiKey);
+  check("a save repairs a corrupt file", repaired.qwen.apiKey === "fx-after-corruption", repaired.qwen.apiKey);
 
   // --- a key never leaves the process unmasked ----------------------------------------------------
   // The fixture is deliberately synthetic, and deliberately not shaped like a credential: a test must
@@ -150,15 +150,15 @@ async function main(): Promise<number> {
   check("maskKey of a short key is opaque", maskKey("short") === "••••", maskKey("short"));
   check("maskKey of an empty key is empty", maskKey("") === "", JSON.stringify(maskKey("")));
 
-  const settings = resolveSettings(undefined, { qwen: { apiKey: "sk-secret-value-1234" } });
+  const settings = resolveSettings(undefined, { qwen: { apiKey: "fx-secret-value-1234" } });
   const exposed = publicSettings(settings);
-  check("public settings carry the masked key", exposed.qwen.apiKey === "sk-sec…1234", exposed.qwen.apiKey);
-  check("public settings never carry the raw key", !JSON.stringify(exposed).includes("sk-secret-value-1234"));
+  check("public settings carry the masked key", exposed.qwen.apiKey === "fx-sec…1234", exposed.qwen.apiKey);
+  check("public settings never carry the raw key", !JSON.stringify(exposed).includes("fx-secret-value-1234"));
   check("public settings name the file", exposed.path === settingsPath(), exposed.path);
 
   // --- where a key comes from ---------------------------------------------------------------------
   // The mask looks the same whichever door a key came through, so the page has to say which one it was.
-  const fromFile = { qwen: { apiKey: "sk-in-the-file" } };
+  const fromFile = { qwen: { apiKey: "fx-in-the-file" } };
   check(
     "keySource: the settings file reads as file",
     keySource(settings, fromFile, "qwen") === "file",
@@ -171,10 +171,10 @@ async function main(): Promise<number> {
   );
   check(
     "keySource: a flat patch key counts too",
-    keySource(settings, { dashscopeApiKey: "sk-flat" }, "qwen") === "file",
-    keySource(settings, { dashscopeApiKey: "sk-flat" }, "qwen"),
+    keySource(settings, { dashscopeApiKey: "fx-flat" }, "qwen") === "file",
+    keySource(settings, { dashscopeApiKey: "fx-flat" }, "qwen"),
   );
-  process.env["DASHSCOPE_API_KEY"] = "sk-from-env";
+  process.env["DASHSCOPE_API_KEY"] = "fx-from-env";
   check(
     "keySource: an env key reads as environment",
     keySource(resolveSettings(), {}, "qwen") === "environment",
@@ -194,13 +194,13 @@ async function main(): Promise<number> {
   const empty: NodeJS.ProcessEnv = {};
   check(
     "user env: the running process wins",
-    lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "sk-process" }, readUser: () => "sk-user" }).from === "process",
-    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "sk-process" }, readUser: () => "sk-user" })),
+    lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "fx-process" }, readUser: () => "fx-user" }).from === "process",
+    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "fx-process" }, readUser: () => "fx-user" })),
   );
   check(
     "user env: the user environment answers when the snapshot is empty",
-    lookup("DASHSCOPE_API_KEY", { env: empty, readUser: () => "sk-user" }).value === "sk-user",
-    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: empty, readUser: () => "sk-user" })),
+    lookup("DASHSCOPE_API_KEY", { env: empty, readUser: () => "fx-user" }).value === "fx-user",
+    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: empty, readUser: () => "fx-user" })),
   );
   check(
     "user env: a variable nobody set reads as none",
@@ -209,18 +209,18 @@ async function main(): Promise<number> {
   );
   check(
     "user env: a blank snapshot is not a value",
-    lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "   " }, readUser: () => "sk-user" }).from === "user",
-    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "   " }, readUser: () => "sk-user" })),
+    lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "   " }, readUser: () => "fx-user" }).from === "user",
+    JSON.stringify(lookup("DASHSCOPE_API_KEY", { env: { DASHSCOPE_API_KEY: "   " }, readUser: () => "fx-user" })),
   );
   forget();
   check("user env: the cache can be dropped", (() => {
     let calls = 0;
-    const read = (): string => (++calls === 1 ? "" : "sk-second");
+    const read = (): string => (++calls === 1 ? "" : "fx-second");
     lookup("SPRITE_TEST_VAR", { env: empty, now: 1000 }); // warm the real reader's cache under a fake name
     forget();
     const first = lookup("SPRITE_TEST_VAR", { env: empty, readUser: read }).value;
     const second = lookup("SPRITE_TEST_VAR", { env: empty, readUser: read }).value;
-    return first === "" && second === "sk-second";
+    return first === "" && second === "fx-second";
   })());
   {
     const source = await readFile(new URL("../src/core/userenv.ts", import.meta.url), "utf8");

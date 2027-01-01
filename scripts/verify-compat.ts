@@ -110,7 +110,7 @@ async function main(): Promise<number> {
       })();
     });
     await new Promise<void>((resolve) => server?.listen(0, "127.0.0.1", resolve));
-    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
+    baseUrl = `http://${(server.address() as AddressInfo).address}:${(server.address() as AddressInfo).port}/v1`;
     tempDir = path.join(os.tmpdir(), `compat-verify-${Date.now().toString(36)}`);
     process.env["OPENAI_COMPAT_BASE_URL"] = baseUrl;
     if (!process.env["OPENAI_COMPAT_API_KEY"] && process.env["OPENAI_COMPAT_ALLOW_NO_KEY"] !== "1") {

@@ -34,7 +34,7 @@ await mkdir(outputDir, { recursive: true });
 const config = plugin.Config({
   providers: ["qwen", "openai-compatible"],
   dashscopeApiKey: process.env.DASHSCOPE_API_KEY ?? "",
-  openaiCompatibleBaseUrl: "http://127.0.0.1:7861/v1",
+  openaiCompatibleBaseUrl: process.env.SMOKE_COMPAT_BASE_URL ?? "http://localhost:7861/v1",
   openaiCompatibleApiKey: "local",
   outputDir,
 });

@@ -113,7 +113,8 @@ async function main(): Promise<number> {
 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const port = (server.address() as AddressInfo).port;
-  const baseUrl = `http://127.0.0.1:${port}/compatible-mode/v1`;
+  const host = (server.address() as AddressInfo).address;
+  const baseUrl = `http://${host}:${port}/compatible-mode/v1`;
 
   // The generic OpenAI-compatible endpoint's stand-in: it records the method, the headers and the raw body
   // (multipart included) and answers with whatever picture `compatAnswer` holds at that moment.
@@ -142,7 +143,7 @@ async function main(): Promise<number> {
   });
   await new Promise<void>((resolve) => compatServer.listen(0, "127.0.0.1", resolve));
   const compatPort = (compatServer.address() as AddressInfo).port;
-  const compatBase = `http://127.0.0.1:${compatPort}/v1`;
+  const compatBase = `http://${(compatServer.address() as AddressInfo).address}:${compatPort}/v1`;
 
   const workDir = await mkdtemp(path.join(os.tmpdir(), "qwen-plumbing-"));
   const refFile = path.join(workDir, "ref.png");
