@@ -282,7 +282,7 @@ export function decodePng(bytes: Uint8Array): Image {
     const passHeight = Math.ceil((height - y0) / dy);
     if (passWidth <= 0 || passHeight <= 0) continue;
     const stride = Math.ceil((passWidth * bitsPerPixel) / 8);
-    let prev = new Uint8Array(stride);
+    let prev: Uint8Array = new Uint8Array(stride);
     for (let row = 0; row < passHeight; row++) {
       const filter = byte(raw, offset);
       offset += 1;
@@ -423,7 +423,9 @@ export function encodePng(image: Image): Buffer {
   const { width, height, data } = image;
   const stride = width * 4;
   const raw = new Uint8Array((stride + 1) * height);
-  let prev = new Uint8Array(stride);
+  // Typed as `Uint8Array`, not the narrower `Uint8Array<ArrayBuffer>` inference: the row handed in is a
+  // view into the caller's pixels, whose buffer type is the caller's business and not ours to narrow.
+  let prev: Uint8Array = new Uint8Array(stride);
 
   for (let y = 0; y < height; y++) {
     const line = data.subarray(y * stride, y * stride + stride);

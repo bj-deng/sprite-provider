@@ -45,15 +45,21 @@ async function main(): Promise<number> {
   const raw = sample(width, height);
   const base = sharp(raw, { raw: { width, height, channels: 4 } });
 
+  // sharp's typings are narrower than its runtime here: png() writes 16-bit and interlaced files, but
+  // `bitdepth` and `interlace` are missing from PngOptions. Name the shape used instead of casting per call.
+  type PngWriteOptions = Parameters<typeof base.png>[0] & { bitdepth?: 8 | 16; interlace?: boolean };
+  const write = (options: PngWriteOptions): Promise<Buffer> => base.clone().png(options as Parameters<typeof base.png>[0]).toBuffer();
+
   const variants: Array<{ name: string; file: Buffer }> = [
     { name: "rgba8", file: await base.clone().png().toBuffer() },
     { name: "rgb8", file: await base.clone().removeAlpha().png().toBuffer() },
     { name: "palette", file: await base.clone().png({ palette: true }).toBuffer() },
     { name: "grey", file: await base.clone().removeAlpha().greyscale().png().toBuffer() },
     { name: "greyscale+alpha", file: await base.clone().greyscale().png().toBuffer() },
-    { name: "rgba16", file: await base.clone().png({ bitdepth: 16 }).toBuffer() },
-    { name: "interlaced", file: await base.clone().png({ interlace: true }).toBuffer() },
+    { name: "rgba16", file: await write({ bitdepth: 16 }) },
+    { name: "interlaced", file: await write({ interlace: true }) },
   ];
+  const named = (wanted: string): Buffer => (variants.find((one) => one.name === wanted) as { file: Buffer }).file;
 
   for (const variant of variants) {
     const expected = await reference(variant.file);
@@ -85,9 +91,9 @@ async function main(): Promise<number> {
   }
 
   // Alpha presence is a claim about the file, so the two shapes that differ must be told apart.
-  check("png: rgb8 is reported without alpha", readMeta(new Uint8Array(variants[1]?.file)).hasAlpha === false);
-  check("png: rgba8 is reported with alpha", readMeta(new Uint8Array(variants[0]?.file)).hasAlpha === true);
-  check("png: a palette file with tRNS is reported with alpha", readMeta(new Uint8Array(variants[2]?.file)).hasAlpha === true);
+  check("png: rgb8 is reported without alpha", readMeta(new Uint8Array(named("rgb8"))).hasAlpha === false);
+  check("png: rgba8 is reported with alpha", readMeta(new Uint8Array(named("rgba8"))).hasAlpha === true);
+  check("png: a palette file with tRNS is reported with alpha", readMeta(new Uint8Array(named("palette"))).hasAlpha === true);
 
   // Encoding is lossless, and the bytes it writes are a PNG that the reference decoder accepts.
   const encoded = encodePng({ data: new Uint8Array(raw), width, height });

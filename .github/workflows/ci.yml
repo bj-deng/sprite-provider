@@ -1,0 +1,51 @@
+name: CI
+
+# What a release has to pass, and what the marketplace scanner asks, run on every push and PR. Both of the
+# gates below have failed silently before: two checks had been red in `main` for a while (a grep for a word a
+# stale comment kept, and an expectation the settings refactor had inverted), and the credential-shaped
+# fixture only surfaced when dsh.so ran its own scan. Nothing here needs a key, a network model, or DSH:
+# every check is offline by design.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # The lockfile is the contract: `npm ci` fails on a package.json that drifted away from it.
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # The two questions dsh.so's vet scanner blocks on: a credential-shaped literal, a bare-IP call target.
+      - name: Marketplace hygiene
+        run: npm run check:hygiene
+
+      # Offline: every model call in these checks goes to a stub server this script starts itself.
+      - name: Offline checks
+        run: |
+          npm run check:dsh
+          npm run check:settings
+          npm run check:sheet
+          npm run check:cli
+          npm run check:plumbing
+          npm run check:png
+          npm run verify:compat

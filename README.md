@@ -60,6 +60,8 @@
 
 | 检查 | 结果 |
 |---|---|
+| `npm run check:all` | 一条命令跑完下面全部离线检查（`typecheck` + 市场自检 + 六个 check + `verify:compat`）；GitHub Actions 上每次 push 与 PR 都跑同一套 |
+| `npm run check:hygiene` | 市场扫描的两条硬规则：源码里不许有 `sk-` 造型的凭据字面量（用词边界，`task-scoped` 不算），会发请求的 `scripts/` 与根级 stub 里不许有裸 IP 的 HTTP 目标（stub 从自己刚起的 `server.address()` 取 host）。脚本先自检两条正则，再扫 `git ls-files`（跳过 dsh.so 也跳过的 `dist/ tests/ docs/` 等目录） |
 | `npm run check:plumbing` | 67/67，离线 |
 | `npm run check:dsh` | 118/118：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘；另断言 CLI 段进 patch、`--provider` 名单与前置拒绝、每个卡的按钮在自己的卡里回报结果；`palette: 6` 的整批只剩 6 色；请求 2 列而画了 3 列时按 3 列切并把这句写进 warnings；打包后的入口文件除 `node:` 内建外**没有任何 import** |
 | `npm run check:sheet` | 104/104：合成图里埋已知空格、已知裁切、已知高度差、已知细长离群帧；两张大图各自缩放到同一个目标身高；一张画成 5 列的图必须被数成 5 列、一个孤立脏点不算一帧；两帧渐变经一套色板后只剩 ≤N 色，且透明像素一个没动 |

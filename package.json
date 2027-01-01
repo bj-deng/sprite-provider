@@ -34,6 +34,8 @@
     "verify:cli": "tsx scripts/verify-cli.ts",
     "check:settings": "tsx scripts/check-settings.ts",
     "check:cli": "tsx scripts/check-cli.ts",
+    "check:hygiene": "node scripts/check-hygiene.mjs",
+    "check:all": "npm run typecheck && npm run check:hygiene && npm run check:dsh && npm run check:settings && npm run check:sheet && npm run check:cli && npm run check:plumbing && npm run check:png && npm run verify:compat",
     "sync:upstream": "node scripts/sync-upstream.mjs"
   },
   "dependencies": {},
