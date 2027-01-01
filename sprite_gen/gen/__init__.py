@@ -6,8 +6,12 @@ the ChatGPT login; an API-key login bills per call and says so), grok (Imagine, 
 Grok login; XAI_API_KEY only without one, billed per call and said), openai
 (Images REST, OPENAI_API_KEY), higgsfield (the `higgsfield` CLI login; its REST
 API key only without one, billed per call and said; `higgsfield_provider`),
-antigravity (the `agy` CLI login, nothing else; `antigravity_provider`) and gemini
-(Nano Banana 3 on the Gemini API, GEMINI_API_KEY, billed per call; `gemini_provider`).
+antigravity (the `agy` CLI login, nothing else; `antigravity_provider`), gemini
+(Nano Banana 3 on the Gemini API, GEMINI_API_KEY, billed per call; `gemini_provider`),
+qwen (Qwen Image over DashScope's OpenAI-compatible mode, DASHSCOPE_API_KEY, billed per
+call; `qwen_provider`) and doubao (Seedream on Volcengine Ark, ARK_API_KEY, billed per
+call; `doubao_provider`). The last two are the two OpenAI-shaped endpoints, which share
+`compat_image` for their download and publish steps.
 One call = prompt (+ optional refs) -> one verified raw PNG, with an optional
 deterministic transparent chroma post-process. The general `image-gen` skill is a
 thin shuttle over `sprite-gen gen`.
@@ -24,10 +28,13 @@ cannot run (`codex_unavailable_choice`), or the user made it their own default
 never the hard default, never offered by the guided flow's question, and never
 reached unasked. Having OPENAI_API_KEY in the environment changes no route by itself.
 gemini keeps the same rule: named, or put in a default or a provider order by the user.
+qwen and doubao keep it too: named, or put in a default or a provider order by the user,
+never offered by the guided flow, never reached unasked.
 
 Transparency is a per-provider strategy (`Provider.transparency`, declared once
-in each adapter): codex `image_gen`, openai and gemini (`background: transparent`) return a
-genuinely transparent PNG when asked (`native`), grok Imagine cannot and is keyed
+in each adapter): codex `image_gen`, openai, gemini and doubao (`background: transparent`
+with `output_format: png`) and qwen (`force_rgba: true`) return a genuinely transparent PNG
+when asked (`native`), grok Imagine cannot and is keyed
 out of a chroma background (`chroma`), as are higgsfield, whatever model it runs,
 and antigravity, which saves a JPEG.
 `--transparent` follows the provider's strategy unless `--alpha-mode` overrides it.
@@ -39,11 +46,11 @@ not in `PROVIDERS`, so it is never a default, never a provider of `gen-set`, `lo
 provider above reads no cloud sign-in and calls no cloud.
 
 CLI:
-    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity|gemini --prompt "..." --out DEST.png
+    sprite-gen gen --provider codex|grok|openai|higgsfield|antigravity|gemini|qwen|doubao --prompt "..." --out DEST.png
         [--ref REF.png ...] [--transparent [--alpha-mode auto|native|chroma]
         [--chroma-key magenta|green]] [--white-check CHECK.png] [--model ID]
         [--aspect-ratio 1:1] [--quality low|medium|high|xhigh|max|auto]
-        [--resolution 1k|1.5k|2k] [--size WIDTHxHEIGHT (openai)]
+        [--resolution 1k|1.5k|2k] [--size WIDTHxHEIGHT]
         [--mask MASK.png (openai, higgsfield)] [--layout-guide [figure]]
         [--report REPORT.json] [--keep-session]
     sprite-gen gen --provider cloud --prompt "..." --out DEST.png [--character SLUG] [--ref CLOUD_STILL.png]
@@ -56,6 +63,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -83,10 +91,12 @@ from .base import (
     PROVIDER_ANTIGRAVITY,
     PROVIDER_CLOUD,
     PROVIDER_CODEX,
+    PROVIDER_DOUBAO,
     PROVIDER_GEMINI,
     PROVIDER_GROK,
     PROVIDER_HIGGSFIELD,
     PROVIDER_OPENAI,
+    PROVIDER_QWEN,
     QUALITIES,
     RESOLUTIONS,
     TRANSPARENCY_CHROMA,
@@ -105,15 +115,17 @@ from .base import (
 )
 from .antigravity_provider import AntigravityProvider
 from .codex_provider import CodexProvider
+from .doubao_provider import DoubaoProvider
 from .grok_provider import GrokProvider
 from .higgsfield import MASK_MODELS
 from .higgsfield_provider import HiggsfieldProvider
 from .gemini_provider import GeminiProvider
 from .openai_provider import OpenAIProvider
+from .qwen_provider import QwenProvider
 from sprite_gen.util.console import utf8_streams
 
 PROVIDERS = (PROVIDER_CODEX, PROVIDER_GROK, PROVIDER_OPENAI, PROVIDER_HIGGSFIELD, PROVIDER_ANTIGRAVITY,
-             PROVIDER_GEMINI)
+             PROVIDER_GEMINI, PROVIDER_QWEN, PROVIDER_DOUBAO)
 # `--alpha-mode`: `auto` reads the provider's declared strategy (the SSoT);
 # `native` / `chroma` force one. Forcing `native` on a chroma-only provider fails
 # loud — a strategy the backend cannot execute is not a fallback candidate.
@@ -137,9 +149,9 @@ HARD_DEFAULT_PROVIDER = PROVIDER_CODEX
 # (`provider_fallback`). The choice is SPRITE_GEN_CODEX_UNAVAILABLE, else the saved one (`sprite-gen defaults`,
 # key CODEX_UNAVAILABLE_SETTING), else `ask`. Until 2.44.0 it went to grok unasked.
 # `--size WIDTHxHEIGHT`, an exact output size: openai's `size` (`openai_provider.check_size` holds its limits, up to
-# 3840x2160). Every other provider sizes from --aspect-ratio or --resolution or not at all, so it refuses the flag
+# 3840x2160); qwen's and doubao's, in their own vocabularies (`check_exact_size`). Every other provider sizes from --aspect-ratio or --resolution or not at all, so it refuses the flag
 # instead of dropping it from a paid call.
-EXACT_SIZE_PROVIDERS = (PROVIDER_OPENAI,)
+EXACT_SIZE_PROVIDERS = (PROVIDER_OPENAI, PROVIDER_QWEN, PROVIDER_DOUBAO)
 # `--mask`, what of the first `--ref` may change (`edit_mask`): the providers whose service takes one. The others have
 # no field for it — codex's built-in `image_gen` (its imagegen skill keeps masks to the API path), Grok Imagine (no
 # mask in docs.x.ai's image pages or openapi.json) and agy's `generate_image` (all read 2026-12-21) — so they refuse
@@ -261,6 +273,25 @@ def layout_guide_kind(value: bool | str | None) -> str | None:
     return str(value)
 
 
+def check_exact_size(provider: str, size: str, aspect_ratio: str | None) -> tuple[int, int] | None:
+    """`--size` as the provider that was asked for reads it: the pixels it will draw, or None for a tier name the
+    service sizes itself (`1K`/`2K`). Each adapter refuses an impossible size in its own vocabulary, offline and
+    before anything is billed."""
+    if provider == PROVIDER_OPENAI:
+        return openai_provider.check_size(size, aspect_ratio)
+    if provider == PROVIDER_QWEN:
+        return _pixels(qwen_provider.check_size(size, aspect_ratio))
+    if provider == PROVIDER_DOUBAO:
+        return _pixels(doubao_provider.check_size(size, aspect_ratio))
+    return None
+
+
+def _pixels(sent: str) -> tuple[int, int] | None:
+    """A sent size as (width, height) when it is pixels, None when it is a tier name."""
+    matched = re.fullmatch(r"([0-9]+)x([0-9]+)", sent.lower())
+    return None if matched is None else (int(matched[1]), int(matched[2]))
+
+
 def _make_provider(name: str, *, keep_session: bool):
     if name == PROVIDER_CODEX:
         return CodexProvider(keep_session=keep_session)
@@ -270,6 +301,10 @@ def _make_provider(name: str, *, keep_session: bool):
         return OpenAIProvider()
     if name == PROVIDER_GEMINI:
         return GeminiProvider()
+    if name == PROVIDER_QWEN:
+        return QwenProvider()
+    if name == PROVIDER_DOUBAO:
+        return DoubaoProvider()
     if name == PROVIDER_HIGGSFIELD:
         return HiggsfieldProvider()
     if name == PROVIDER_ANTIGRAVITY:
@@ -622,11 +657,11 @@ def generate_image(
     shape = aspect_ratio
     if size is not None:
         if backend.name not in EXACT_SIZE_PROVIDERS:
-            raise SystemExit(f"gen: --size is an exact gpt-image size, which {backend.name} cannot be asked for; "
+            raise SystemExit(f"gen: --size is an exact output size, which {backend.name} cannot be asked for; "
                              f"use --provider {' or '.join(EXACT_SIZE_PROVIDERS)}, or --aspect-ratio")
-        width, height = openai_provider.check_size(size, aspect_ratio)
-        if ratio_sides(aspect_ratio) is None:  # no ratio, or `auto`: the guide takes the size's shape
-            shape = f"{width}:{height}"
+        pixels = check_exact_size(backend.name, size, aspect_ratio)
+        if pixels is not None and ratio_sides(aspect_ratio) is None:  # no ratio, or `auto`: the guide takes it
+            shape = f"{pixels[0]}:{pixels[1]}"
     if refs and facing is not None and getattr(backend, "vision", True) is False:
         # before the provider is called: the check reads the result back, and a paid image must not end in this
         raise SystemExit(f"gen: --facing with --ref checks the result's facing with a vision call, and {backend.name} "
@@ -959,7 +994,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
             "and is billed per call on OPENAI_API_KEY, so it runs only when chosen; higgsfield runs on "
             "the `higgsfield` CLI login, or without one on HF_API_KEY_ID/HF_API_KEY_SECRET, billed per call; "
             "antigravity runs on the `agy` CLI login only; gemini is Nano Banana 3 on the Gemini API, billed per call on "
-            "GEMINI_API_KEY, only when chosen. "
+            "GEMINI_API_KEY, only when chosen; qwen is Qwen Image on the DashScope compatible mode, billed per call on "
+            "DASHSCOPE_API_KEY; doubao is Seedream on Volcengine Ark, billed per call on ARK_API_KEY. "
             f"{PROVIDER_CLOUD} is none of these: the opt-in SpriteGen cloud draws the still on the credits of "
             "`sprite-gen login` (docs/cloud.md), only when named here and never as a default"
         ),
@@ -1009,9 +1045,9 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         default=None,
         metavar="WIDTHxHEIGHT",
         help=(
-            "an exact output size in pixels, openai only (gpt-image `size`): both sides multiples of 16, "
-            "neither over 3840, ratio within 1:3..3:1, 655,360 to 8,294,400 pixels — up to 3840x2160 (4K). "
-            "With --aspect-ratio the two must agree. Billed by size and --quality; other providers refuse it"
+            "an exact output size: openai a pixel size whose sides are multiples of 16 and within its limits, qwen "
+            "and doubao a pixel `WIDTHxHEIGHT` or a tier (`1K`/`2K`). With --aspect-ratio the two must agree. Billed "
+            "by size and --quality; the other providers refuse it"
         ),
     )
     parser.add_argument(

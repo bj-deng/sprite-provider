@@ -25,6 +25,8 @@ from sprite_gen.gen import openai_provider as openai
 from sprite_gen.gen import base, codex_provider, retry, xai
 from sprite_gen.gen.base import GenRequest
 from sprite_gen.gen.antigravity_provider import AntigravityProvider
+from sprite_gen.gen.doubao_provider import DoubaoProvider
+from sprite_gen.gen.qwen_provider import QwenProvider
 from sprite_gen.gen.gemini_provider import GeminiProvider
 from sprite_gen.gen.higgsfield_provider import HiggsfieldProvider
 from sprite_gen.workflow import access
@@ -181,7 +183,7 @@ def test_a_size_outside_the_limits_is_refused_before_anything_is_paid(tmp_path, 
 @pytest.mark.parametrize("provider", ["codex", "grok", "higgsfield", "antigravity"])
 def test_a_provider_that_cannot_take_an_exact_size_refuses_it(tmp_path, api, monkeypatch, provider, capsys):
     monkeypatch.setenv("XAI_API_KEY", "synthetic-xai")
-    with pytest.raises(SystemExit, match=r"--size is an exact gpt-image size"):
+    with pytest.raises(SystemExit, match=r"--size is an exact output size"):
         gen.generate_image(provider, "x", tmp_path / "out.png", size="3840x2160")
     assert api["calls"] == []
 
@@ -488,7 +490,8 @@ def test_provider_is_registered_everywhere_a_provider_must_be(api):
     assert isinstance(gen._make_provider("openai", keep_session=False), openai.OpenAIProvider)
     # Each adapter's name is its registered name, in the registry's order: a run's report says `provider` by it.
     assert [codex_provider.CodexProvider.name, grok.GrokProvider.name, openai.OpenAIProvider.name,
-            HiggsfieldProvider.name, AntigravityProvider.name, GeminiProvider.name] == list(gen.PROVIDERS)
+            HiggsfieldProvider.name, AntigravityProvider.name, GeminiProvider.name,
+            QwenProvider.name, DoubaoProvider.name] == list(gen.PROVIDERS)
     # Every registered backend is labelled, so a new one can never be dropped from
     # the workflow surface by a silent positional zip.
     assert set(PROVIDER_LABELS) == set(gen.PROVIDERS)

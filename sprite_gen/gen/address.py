@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Where each provider sprite-gen calls is: its address, read from the environment at every call.
 
-sprite-gen calls five providers over HTTP itself, with no SDK: OpenAI, xAI, Anthropic, Higgsfield and Google (Gemini). Each has
+sprite-gen calls seven providers over HTTP itself, with no SDK: OpenAI, xAI, Anthropic, Higgsfield, Google (Gemini),
+Qwen (DashScope's compatible mode) and Doubao (Volcengine Ark). Each has
 one base address, the documented API root with its version path (Higgsfield's has none), and one environment
 variable that replaces it, `SPRITE_GEN_<PROVIDER>_BASE_URL`. Unset, empty or blank is the documented address, so
 nothing changes for anyone who sets none. The variable is read when a request is made, never at import, so a process that sets it after importing
@@ -35,10 +36,14 @@ class Provider:
     default: str  # the documented API root, version path included
 
 
-# The five providers' names, each written once: the keys every caller and every table of them (`retry`,
+# The providers' names, each written once: the keys every caller and every table of them (`retry`,
 # `workflow.capabilities`) names a provider by. A host, not an image provider: `OPENAI` is the API sprite-gen calls,
 # `base.PROVIDER_OPENAI` the image provider that calls it, two names that happen to be spelled alike.
 OPENAI, XAI, ANTHROPIC, HIGGSFIELD, GEMINI = "openai", "xai", "anthropic", "higgsfield", "gemini"
+# The two Chinese image APIs sprite-gen calls itself: Qwen on the DashScope compatible mode, Doubao Seedream on
+# Volcengine Ark. Both name their region in the address, and a key belongs to one region, so the address and the key
+# are one setting (`docs/gen.md` "Provider addresses").
+QWEN, DOUBAO = "qwen", "doubao"
 
 PROVIDERS = {provider.name: provider for provider in (
     Provider(OPENAI, "SPRITE_GEN_OPENAI_BASE_URL", "https://api.openai.com/v1"),
@@ -47,6 +52,10 @@ PROVIDERS = {provider.name: provider for provider in (
     # docs.higgsfield.ai (read 2026-12-01): every route sits on the root, `/{model}` and `/requests/{id}/status`.
     Provider(HIGGSFIELD, "SPRITE_GEN_HIGGSFIELD_BASE_URL", "https://api.higgsfield.ai"),
     Provider(GEMINI, "SPRITE_GEN_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
+    # The Beijing region of each: the model, the address and the key must belong to the same one, which is what
+    # these variables are for.
+    Provider(QWEN, "SPRITE_GEN_QWEN_BASE_URL", "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"),
+    Provider(DOUBAO, "SPRITE_GEN_DOUBAO_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3"),
 )}
 FETCH_PATH = "/sprite-gen/fetch"
 

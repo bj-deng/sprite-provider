@@ -39,6 +39,8 @@ DEFAULTS = {
     "anthropic": ("SPRITE_GEN_ANTHROPIC_BASE_URL", "https://api.anthropic.com/v1"),
     "higgsfield": ("SPRITE_GEN_HIGGSFIELD_BASE_URL", "https://api.higgsfield.ai"),
     "gemini": ("SPRITE_GEN_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com/v1beta"),
+    "qwen": ("SPRITE_GEN_QWEN_BASE_URL", "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1"),
+    "doubao": ("SPRITE_GEN_DOUBAO_BASE_URL", "https://ark.cn-beijing.volces.com/api/v3"),
 }
 
 
@@ -334,7 +336,7 @@ def test_a_trailing_slash_is_the_same_base() -> None:
     assert address.url("xai", "/videos/req-1", env=env) == "http://127.0.0.1:9/xai/videos/req-1"
 
 
-def test_the_registry_is_the_five_providers_and_their_documented_addresses() -> None:
+def test_the_registry_is_the_seven_providers_and_their_documented_addresses() -> None:
     from sprite_gen.gen import address
     assert {name: (p.env, p.default) for name, p in address.PROVIDERS.items()} == DEFAULTS
 

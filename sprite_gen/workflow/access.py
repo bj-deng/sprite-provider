@@ -2,9 +2,9 @@
 """Credential readiness is not proof of a paid subscription or remaining quota."""
 from __future__ import annotations
 
-from sprite_gen.gen import antigravity, codex_provider, gemini_provider, higgsfield
-from sprite_gen.gen.base import (PROVIDER_ANTIGRAVITY, PROVIDER_CODEX, PROVIDER_GEMINI, PROVIDER_GROK,
-                                 PROVIDER_HIGGSFIELD, PROVIDER_OPENAI)
+from sprite_gen.gen import antigravity, codex_provider, doubao_provider, gemini_provider, higgsfield, qwen_provider
+from sprite_gen.gen.base import (PROVIDER_ANTIGRAVITY, PROVIDER_CODEX, PROVIDER_DOUBAO, PROVIDER_GEMINI, PROVIDER_GROK,
+                                 PROVIDER_HIGGSFIELD, PROVIDER_OPENAI, PROVIDER_QWEN)
 from sprite_gen.gen.openai_provider import AUTH_ENV as OPENAI_AUTH_ENV
 from sprite_gen.gen.openai_provider import resolve_credential as resolve_openai_credential
 from sprite_gen.gen.xai import AUTH_SOURCE_API_KEY, resolve_credential
@@ -47,6 +47,16 @@ def probe_access(provider: str) -> dict:
                     "reason": f"{gemini_provider.AUTH_ENV} is not set; export the key or choose another provider"}
         return {**result, "login": "ready", "billing": BILLING_API_CREDIT,
                 "reason": f"Gemini images will use {gemini_provider.AUTH_ENV} and separate API credit; confirm this billing choice."}
+    if provider in (PROVIDER_QWEN, PROVIDER_DOUBAO):  # as gemini: a key is the whole credential
+        adapter = qwen_provider if provider == PROVIDER_QWEN else doubao_provider
+        try:
+            adapter.resolve_credential()
+        except SystemExit:
+            return {**result, "login": LOGIN_UNAVAILABLE,
+                    "reason": f"{adapter.AUTH_ENV} is not set; export the key or choose another provider"}
+        return {**result, "login": "ready", "billing": BILLING_API_CREDIT,
+                "reason": f"{provider} images will use {adapter.AUTH_ENV} and separate API credit; "
+                          "confirm this billing choice."}
     if provider == PROVIDER_ANTIGRAVITY:
         # The reading every picture starts with (`agy models`): no login, no binary and logins turned off are its
         # refusals, already masked. There is no key route, so it is never billed per call.

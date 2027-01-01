@@ -90,7 +90,8 @@ def test_types_defaults_and_flags_are_written_as_json() -> None:
     gen = {arg["name"]: arg for arg in _document()["verbs"]["gen"]["args"]}
     assert gen["--out"]["type"] == "path" and gen["--out"]["required"] is True
     # the local providers, then the opt-in cloud: named by this flag alone, never a default (docs/cloud.md)
-    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "gemini", "cloud"]
+    assert gen["--provider"]["choices"] == ["codex", "grok", "openai", "higgsfield", "antigravity", "gemini", "qwen",
+                                            "doubao", "cloud"]
     assert "default" not in gen["--provider"]
     anim = {arg["name"]: arg for arg in _document()["verbs"]["anim"]["args"]}
     assert anim["--provider"] == {"name": "--provider", "required": True, "choices": ["cloud"]}
@@ -145,8 +146,9 @@ def test_what_each_paid_verb_calls() -> None:
     verbs = _document()["verbs"]
     paid = {name: entry["providers"] for name, entry in verbs.items() if entry["paid"]}
     assert paid == {
-        "gen": ["openai", "xai", "higgsfield", "gemini", "cloud"],
-        "gen-set": ["openai", "xai", "higgsfield", "gemini"], "logo": ["openai", "xai", "higgsfield", "gemini"],
+        "gen": ["openai", "xai", "higgsfield", "gemini", "qwen", "doubao", "cloud"],
+        "gen-set": ["openai", "xai", "higgsfield", "gemini", "qwen", "doubao"],
+        "logo": ["openai", "xai", "higgsfield", "gemini", "qwen", "doubao"],
         "pixel-draw": ["anthropic"], "curation": ["xai"],
         "video": ["xai", "higgsfield"], "video-extend": ["xai"], "video-edit": ["xai"],
         "video-set": ["xai", "higgsfield"], "anim": ["cloud"],
@@ -172,6 +174,11 @@ def test_the_provider_section_is_the_address_registry_and_the_key_names() -> Non
         "xai": {"base_url_env": "SPRITE_GEN_XAI_BASE_URL", "base_url": "https://api.x.ai/v1", "key_env": "XAI_API_KEY"},
         "anthropic": {"base_url_env": "SPRITE_GEN_ANTHROPIC_BASE_URL", "base_url": "https://api.anthropic.com/v1",
                       "key_env": "ANTHROPIC_API_KEY"},
+        "qwen": {"base_url_env": "SPRITE_GEN_QWEN_BASE_URL",
+                 "base_url": "https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1",
+                 "key_env": "DASHSCOPE_API_KEY"},
+        "doubao": {"base_url_env": "SPRITE_GEN_DOUBAO_BASE_URL",
+                   "base_url": "https://ark.cn-beijing.volces.com/api/v3", "key_env": "ARK_API_KEY"},
         "higgsfield": {"base_url_env": "SPRITE_GEN_HIGGSFIELD_BASE_URL", "base_url": "https://api.higgsfield.ai",
                        "key_env": "HF_CREDENTIALS", "key_env_pair": ["HF_API_KEY_ID", "HF_API_KEY_SECRET"]},
         "gemini": {"base_url_env": "SPRITE_GEN_GEMINI_BASE_URL",

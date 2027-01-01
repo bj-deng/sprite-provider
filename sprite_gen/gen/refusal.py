@@ -30,7 +30,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
-from .base import PROVIDER_GEMINI, PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_OPENAI
+from .base import (PROVIDER_DOUBAO, PROVIDER_GEMINI, PROVIDER_GROK, PROVIDER_HIGGSFIELD, PROVIDER_OPENAI,
+                   PROVIDER_QWEN)
 
 CODE_PATTERN = re.compile(r"[A-Za-z0-9_.:-]{1,64}")
 
@@ -65,6 +66,10 @@ POLICY_CODES: dict[str, frozenset[str]] = {
     # which name no policy.
     PROVIDER_GEMINI: frozenset({"safety", "recitation", "prohibited_content", "spii", "blocklist", "image_safety",
                                 "image_prohibited_content", "image_recitation", "content_blocked"}),
+    # The compatible-mode and Ark endpoints name no content-policy code in what is documented here, so a block is
+    # reported as `image request failed` with the provider's own code beside it — the body says what happened.
+    PROVIDER_QWEN: frozenset(),
+    PROVIDER_DOUBAO: frozenset(),
 }
 
 

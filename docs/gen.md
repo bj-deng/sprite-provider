@@ -63,7 +63,10 @@ user chose it**:
 
 `gemini` keeps the same rule ([Gemini API](#gemini-api--nano-banana-3)): it runs when named, or
 where the user put it themselves (`SPRITE_GEN_DEFAULT_PROVIDER`, a provider order), and no
-question offers it.
+question offers it. `qwen` and `doubao` keep it too
+([Qwen](#qwen--qwen-image-35-over-dashscopes-compatible-mode),
+[Doubao](#doubao--seedream-over-volcengine-ark)): a key in the environment changes no route,
+and the guided flow never offers either.
 
 If you are one person generating sprites, use `codex` or `grok`. `higgsfield` runs
 the way `grok` does: on its CLI login first and on its key only without one
@@ -573,6 +576,76 @@ Written new: `gemini_provider.request_body` (the documented request), `_pictures
 pictures of the answer's `model_output` steps, not those of its thinking; the last is
 published) and the adapter itself.
 
+## Qwen — `qwen-image-3.5` over DashScope's compatible mode
+
+`sprite-gen gen --provider qwen` → `QwenProvider` → `sprite_gen/gen/qwen_provider.py`.
+One `POST /images/generations` on `DASHSCOPE_API_KEY` with the model `qwen-image-3.5`, at the
+address [provider addresses](#provider-addresses) documents
+(`SPRITE_GEN_QWEN_BASE_URL`, the Beijing region's compatible mode by default). It is
+**billed per call**; a key that does not belong to the region the address names answers
+HTTP 401 and nothing is drawn.
+
+An edit is the same endpoint with an `image` data URL — the compatible mode has no
+`/images/edits`. One reference at most: this endpoint edits one picture per request.
+
+**Not checked on the live API yet.** No key was at hand when this adapter was written, so
+what the endpoint makes of `force_rgba` and of the seven pixel sizes below is what its
+documents say, not a measurement. Every layer under the request is tested offline
+(`tests/gen/test_qwen_provider.py`); the first run on a real key is what confirms the rest.
+If the model refuses `force_rgba` or paints a flat background, the run fails at
+`chroma.verify_native_alpha` rather than publishing an opaque picture.
+
+| Flag | On this endpoint |
+|---|---|
+| `--ref` | one, sent as an `image` data URL on the same endpoint |
+| `--mask` | refused before the call: the endpoint takes none |
+| `--aspect-ratio` | `1:1` `4:3` `3:4` `16:9` `9:16` `3:2` `2:3`, each a pixel size: `1024x1024`, `1152x864`, `864x1152`, `1280x720`, `720x1280`, `1248x832`, `832x1248`; with none, `1024x1024` |
+| `--size` | one of those pixel sizes, or the tier `1K` / `2K`; `W*H` is read as `WxH`; a side under 256 px, or a size that contradicts the `--aspect-ratio` also given, is refused |
+| `--resolution` | refused before the call: grok Imagine's word, not this endpoint's — a size comes from `--size` or `--aspect-ratio` |
+| `--quality` | refused before the call |
+| `--transparent` | `native`: the body carries `force_rgba: true`; with a `--ref`, `auto` steps down to `chroma` as on every native provider |
+| `--facing` with `--ref` | refused before the call: no vision call here. `logo` marks its text check `unverified` |
+
+The report's `extra` holds `auth_source` (`DASHSCOPE_API_KEY`), `transport`
+(`dashscope-compatible`), `endpoint`, `size`, `force_rgba` and `image_to_image`. Keep the
+key in your secret store and hand it to the one command that needs it: sprite-gen reads it
+from the environment at call time and writes it nowhere.
+
+| Reused from the engine | For |
+|---|---|
+| `base.env_api_key`, `announce_api_billing`, `publish_png`, `GEN_TIMEOUT_SECONDS` | the key, the charge line, publishing the picture, the time limit |
+| `base.read_reference` | reading a `--ref` |
+| `address.url`, `xai.http_json`, `retry.ask`, `refusal.read`, `said` | the address, the transport, what is sent again, refusal lines with the key masked |
+
+Written new: `gen/compat_image.py` — the pieces both OpenAI-shaped endpoints share
+(`data_url`, `items`, `download`, `publish`), so Qwen and Doubao add no second copy of
+them — and the adapter itself: `check_size` / `_size` / `_fields`.
+
+## Doubao — Seedream over Volcengine Ark
+
+`sprite-gen gen --provider doubao` → `DoubaoProvider` → `sprite_gen/gen/doubao_provider.py`.
+One `POST /images/generations` on `ARK_API_KEY` with the model
+`doubao-seedream-5-5-261028`, at `SPRITE_GEN_DOUBAO_BASE_URL` (Ark's Beijing v3 by
+default). **Billed per call.**
+
+**Not checked on the live API yet**, for the same reason as the Qwen adapter above; its
+offline tests are `tests/gen/test_doubao_provider.py`.
+
+| Flag | On this endpoint |
+|---|---|
+| `--ref` | one, sent as an `image` data URL on the same endpoint |
+| `--mask` | refused before the call |
+| `--aspect-ratio` | the same seven ratios and pixel sizes as the Qwen table; with none, `1024x1024` |
+| `--size` | those pixel sizes, or `1K` / `2K`; with `--resolution` also given, refused — one of the two |
+| `--resolution` | `1k` / `2k`, the tier sent as `1K` / `2K`; `1.5k` has no Seedream tier and is refused |
+| `--quality` | refused before the call |
+| `--transparent` | `native`: the body carries `background: transparent` **and** `output_format: png` — Seedream's own pair, not Qwen's `force_rgba` (the two transports translate the one strategy differently); with a `--ref`, `auto` steps down to `chroma` |
+| `--facing` with `--ref` | refused before the call: no vision call here |
+
+The report's `extra` holds `auth_source` (`ARK_API_KEY`), `transport` (`volcengine-ark`),
+`endpoint`, `size`, `background` and `image_to_image`. What it reuses is the Qwen adapter's
+list, with `compat_image` in place of its own copy of the download and publish steps.
+
 ## `--mask` — what of the first reference may change
 
 ```bash
@@ -607,7 +680,7 @@ The report keeps `extra.mask` (`path`, `sha256`, `editable_pct`).
 
 ## Provider addresses
 
-sprite-gen calls five providers over HTTP itself, with no SDK. Each provider's calls go
+sprite-gen calls seven providers over HTTP itself, with no SDK. Each provider's calls go
 to one base address, and one environment variable replaces it. The variable is read
 when each request is made, not at import, so a process that sets or changes it after
 importing the engine is followed. Unset, empty or blank is the documented address, as
@@ -621,6 +694,8 @@ fragment, or the call stops naming the variable.
 | Anthropic | `SPRITE_GEN_ANTHROPIC_BASE_URL` | `https://api.anthropic.com/v1` | `pixel-draw` messages, Message Batches, a batch's results file |
 | Higgsfield | `SPRITE_GEN_HIGGSFIELD_BASE_URL` | `https://api.higgsfield.ai` | on its API key only: `gen --provider higgsfield` and `video --provider higgsfield` uploads, requests and polls, `video-resume --provider higgsfield` polls, the result's download |
 | Gemini | `SPRITE_GEN_GEMINI_BASE_URL` | `https://generativelanguage.googleapis.com/v1beta` | `gen --provider gemini` images and edits |
+| Qwen | `SPRITE_GEN_QWEN_BASE_URL` | `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1` | `gen --provider qwen` images and edits, the download of a returned URL |
+| Doubao | `SPRITE_GEN_DOUBAO_BASE_URL` | `https://ark.cn-beijing.volces.com/api/v3` | `gen --provider doubao` images and edits, the download of a returned URL |
 
 The value is the API root with its version path, as the default is (Higgsfield's has none): a request for
 `/images/generations` goes to `<value>/images/generations` with the same method,
@@ -738,6 +813,8 @@ capability, declared in its adapter:
 | `higgsfield` | what the model declares (`gpt_image_2_6`: all six; `xai/grok-imagine-image-2.0` on the key: `low` `medium`) | what the model declares (`gpt_image_2_6`: `1k` `2k`; on the key `1k` `2k`) |
 | `antigravity` | refused — `generate_image` has none | refused |
 | `gemini` | refused — the model has none | `1k` `2k` |
+| `qwen` | refused — the endpoint has no effort dial | refused — a size comes from `--size` or `--aspect-ratio`; `1K` / `2K` are `--size` tiers |
+| `doubao` | refused — the endpoint has no effort dial | `1k` `2k`, sent as Seedream's `1K` / `2K` size tiers |
 
 - **Omitted = the provider's own default.**
 - **A level a provider cannot honour fails before the call.** It is never dropped
@@ -757,7 +834,7 @@ strategy it can execute, and `--alpha-mode auto` (the default) follows it:
 
 | Strategy | Who | What happens | Refused when |
 |---|---|---|---|
-| `native` | `codex` (**first choice**), `openai` and `gemini` (`background: transparent`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
+| `native` | `codex` (**first choice**), `openai`, `gemini` and `doubao` (`background: transparent`), `qwen` (`force_rgba: true`) | On codex the transport prompt asks image_gen for a genuinely transparent background; on openai and doubao the request carries `background: transparent` with `output_format: png`, which the API answers with a real alpha channel; on qwen it carries `force_rgba: true`. Either way the decoded PNG's alpha is **measured**: no alpha band or `alpha_zero_pct: 0.0` refuses to publish, RGB under alpha 0 is scrubbed, partial alpha (1–254) is left as produced and reported as `partial_alpha_pct`. | The model drew a checkerboard / flat background (RGB image) — nothing can recover alpha from that, so the run fails instead of silently keying. |
 | `chroma` | `grok`, `higgsfield` and `antigravity` (only option), `codex` with `--alpha-mode chroma` | Generate on a `#FF00FF` (or `#00FF00`) background — pick the key by subject colour (magenta subjects → green key) — and matte it out. Gradients and texture within that chroma family are supported. | `alpha_zero_pct: 0.0` after keying, nothing of the picture left (99.9 % or more keyed), or stale RGB under alpha 0; and, before keying, a background painted as a transparency checkerboard or in a colour with no chroma (below). |
 
 - **`auto` steps down to `chroma` when `--ref` is attached**, on every native provider. The decision is made before

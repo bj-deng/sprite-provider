@@ -80,6 +80,10 @@ UNTAKEN: dict[str, frozenset[int]] = {
     address.XAI: frozenset({429}),
     address.HIGGSFIELD: frozenset({429}),
     address.GEMINI: frozenset({429}),
+    # The compatible-mode and Ark endpoints are documented to answer 429 for a rate limit and 503 for an overloaded
+    # service; nothing else is known to be "not taken", so nothing else is sent again.
+    address.QWEN: frozenset({429, 503}),
+    address.DOUBAO: frozenset({429, 503}),
 }
 ACT_FIRST: dict[str, frozenset[str]] = {
     address.ANTHROPIC: frozenset({"enforced_spend_limit_reached"}),
@@ -90,6 +94,10 @@ ACT_FIRST: dict[str, frozenset[str]] = {
     address.XAI: frozenset({"personal-team-blocked:spending-limit"}),
     address.HIGGSFIELD: frozenset(),
     address.GEMINI: frozenset({"quota_exceeded", "payment_required"}),
+    # Neither endpoint documents a code for "this key's credit is used up" as OpenAI and Gemini do; an empty set says
+    # so rather than guessing, and a 429 is then read as a plain rate limit.
+    address.QWEN: frozenset(),
+    address.DOUBAO: frozenset(),
 }
 GET_AGAIN = frozenset({429, 500, 502, 503, 504, 529})
 
