@@ -19,7 +19,7 @@
 
 ## 配置（有两条路，任选）
 
-**路一：插件页里填（推荐）。** 插件页 → `sprite-provider` → **设置**。页面按分组折叠：模型服务（每个适配器一张卡，勾「启用」才会注册给模型）、出图默认值（帧数、单帧尺寸、动作脚本、对齐、缩放归一、透明阈值、颜色数上限 `palette`——默认 0 不限制，像素风填 24，调用里传 `palette` 就以调用为准）、高级后端（sprite-gen CLI）、维护（Key 与配置文件）。字段提示写的是用途与默认值，每个卡的按钮在自己下方回报结果。保存在 `~/.dsh/sprite-provider.config.json`，Key 在页面上以 `qwen-i…wxyz` 这种形式掩码回显（前 6 位 + 后 4 位），并标出来源（设置文件 / profile 配置 / 环境变量）。「测试连接」只校验端点与 Key，不出图。
+**路一：插件页里填（推荐）。** 插件页 → `sprite-provider` → **设置**。页面按分组折叠：模型服务（每个适配器一张卡，勾「启用」才会注册给模型）、出图默认值（帧数、单帧尺寸、动作脚本、对齐、缩放归一、透明阈值、颜色数上限 `palette`——默认 0 不限制，像素风填 24，调用里传 `palette` 就以调用为准）、高级后端（sprite-gen CLI）、维护（Key 与配置文件）。字段提示写的是用途与默认值，每个卡的按钮在自己下方回报结果。保存在 `~/.dsh/sprite-provider.config.json`。Key 只占一个框：已配好就以 `qwen-i…wxyz`（前 6 位 + 后 4 位）显示在同一框里，选不中也复制不到，右端「更换」把同一个框变成输入框，「取消」退回掩码；字段名右侧有「已配置 / 未填写」小胶囊，一眼看得出哪里填了。端点与模型框里是生效值，没存过时是默认值（字色淡一点），标签右侧标「默认 / 已保存」。「测试连接」只校验端点与 Key，不出图。
 
 **环境变量怎么读**：Key 先在进程自己的环境里找，找不到再读 Windows 用户环境（`HKCU\Environment`，也就是 `setx` 和「系统属性」写的那份）。所以刚设好 `DASHSCOPE_API_KEY` 不必重启：回到设置页点「重新读取」就生效。读的是变量的当前值，不写任何地方；非 Windows 平台只读进程环境。
 
@@ -50,9 +50,9 @@
 
 包就是编译好的 `dist`，**运行时零依赖**：`gifenc`、PNG 编解码、配置默认值全在入口文件里（代码 200 KB）。因此安装只是把目录放进去，`pnpm` 只记一个 `+1`，实测 **1.6 秒**；不需要 `node_modules`，也不需要下载任何东西。
 
-新机器上最省事的是这一份文件：`npm pack` 出来的 `sprite-provider-0.8.3.tgz`（164 KB），在「包名或地址」里填它的绝对路径 `file:C:/…/sprite-provider-0.8.3.tgz` 即可——实测 `Packages: +1`、`Done in 1.3s`，15 个文件 568 KB 落地，不需要 node、不联网。给目录路径也行，两者都由 pnpm 落地成同样的包。
+新机器上最省事的是这一份文件：`npm pack` 出来的 `sprite-provider-0.8.4.tgz`（164 KB），在「包名或地址」里填它的绝对路径 `file:C:/…/sprite-provider-0.8.4.tgz` 即可——实测 `Packages: +1`、`Done in 1.3s`，15 个文件 571 KB 落地，不需要 node、不联网。给目录路径也行，两者都由 pnpm 落地成同样的包。
 
-> 0.8.2–0.8.3 只改设置页：Key 那一栏不再是一个空密码框。Key 无论在设置文件、profile 配置还是环境变量里，卡片都把它按 `qwen-i…wxyz` 显示成一段不可选中的文字（`user-select: none`，复制不到），旁边注明来源；空框只在你真的没有任何 Key 时出现。端点与模型改成把生效值直接填在框里——没存过时填的是 provider 的默认值，用灰色斜体标出来，改了就按你填的算（旧版本写进文件的默认值会显示「与默认值相同（已保存）」，不再叫「已自定义」）。保存只提交你动过的端点/模型，所以没改过的安装不会把今天的默认值写死进配置文件。
+> 0.8.4 只改设置页：**Key 只占一个框**——已配好时框里就是那段选不中、复制不到的 `qwen-i…wxyz` 掩码，右端「更换」把同一个框换成输入框（自动聚焦），下方「取消」退回掩码，空框只在真的没有 Key 时出现。字段名右侧加「已配置 / 未填写」小胶囊，端点与模型右侧标「默认 / 已保存」，想改就直接改框里的值，不再有第三行解释文案。默认值与自定义值共用同一种框样式（默认值只是字色淡），修掉 0.8.2–0.8.3 里「掩码叠一个空框」「端点框丢边框和内边距」两个毛病。保存仍只提交你动过的字段。
 
 > 0.8.1 不动运行时代码：把 `typecheck` 与七个离线检查搬进 GitHub Actions，并加一个守卫脚本（`npm run check:hygiene`）在本地与 CI 上问市场扫描的那两个问题。0.8.0 到 0.8.1 之间，插件在 DSH 里的行为一模一样。
 
@@ -80,7 +80,7 @@
 | DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；会话里让模型自己调 `sprite_gen_cli gen --provider qwen` 出一条 1024×1024 立绘（40 秒）；设置页在 GUI 里改字段、点保存，`~/.dsh/sprite-provider.config.json` 真的写出来，Key 打码；「测试连接」「检测 CLI」的结果显示在各自卡片内 |
 | 一键安装（本地目录 = 软链） | 0.8.0 去掉全部运行时依赖后在插件页装回：`v0.8.0`、组件运行中、四张设置卡照常渲染，**重启后**依然如此；「测试连接」回报 `✓ qwen：Key 已读到（环境变量 DASHSCOPE_API_KEY）；端点与 Key 都能用（模型 qwen-image-3.5）`。安装耗时按同一套 pnpm 复测：`Packages: +1`、`Done in 1.6s`（0.7.x 带 `sharp` 时是 `+3` / `24.2s`） |
 | Key 走环境变量，且设完不用重启 | `dashscopeApiKey: ""` + 用户级 `DASHSCOPE_API_KEY`：patch 文件里一个 Key 都不剩；直接打 `GET /compatible-mode/v1/models` 返回 200；插件页按变量名回显来源；`~/.dsh/sprite-provider.config.json` 里不含 Key。再用「进程环境里没有这个变量」的 Harness 启动一次（`Start-Process` 前不注入），设置页仍显示来源、`loadQwenConfig()` 仍拿到完整长度的 Key —— 说明是从用户环境实时读到的，不是启动快照 |
-| 设置页看得出填了什么 | 0.8.2–0.8.3：Key 只在环境变量里时，卡片照样显示 `qwen-i…wxyz` 掩码并注明来源（不再是空密码框）；掩码是 `span` + `user-select: none`，选不中也复制不了。端点与模型框里是生效值，未存过时是默认值（`https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1` / `qwen-image-3.5`、`https://ark.cn-beijing.volces.com/api/v3` / `doubao-seedream-5-5-261028`），用灰色斜体区分「默认」与「我填的」；`check:settings` 86/86 覆盖这层数据，`check:dsh` 另加 5 条面板断言 |
+| 设置页看得出填了什么 | 0.8.4：Key 只占一个框，已配好时框里是 `qwen-i…wxyz` 掩码（`user-select: none`，选不中也复制不了），「更换」把同一个框换成输入框，「取消」退回；字段名右侧「已配置 / 未填写」胶囊，端点与模型右侧「默认 / 已保存」。端点与模型框里是生效值，未存过时是默认值（`https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1` / `qwen-image-3.5`、`https://ark.cn-beijing.volces.com/api/v3` / `doubao-seedream-5-5-261028`），默认值只是字色淡，框样式与自定义值一致；`check:settings` 86/86 覆盖这层数据，`check:dsh` 另加 5 条面板断言 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 | 第三方实测（公开） | 在 Harness 官方 Discussions 发过一份兼容性报告：`deepseek-ai/deepseek-harness` Discussion #17233（dsh `0.4.0-rc.2` + `v0.8.1`，附两张真机图集原图）。dsh.so 的版本兼容矩阵会并入这类报告 |
 

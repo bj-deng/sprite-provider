@@ -45,7 +45,7 @@ function provePatterns() {
   // literal key or a literal address would make the gate trip on itself.
   const key = `s${"k"}-`;
   const loopback = ["127", "0", "0", "1"].join(".");
-  const mustMatch = [`${key}ws-H.DMDRIEPX.hyrT.bwT6`, `${key}secret-value-1234`];
+  const mustMatch = [`${key}ws-demo-0000-fixture-abcd0000wxyz`, `${key}secret-value-1234`];
   const mustNotMatch = ["task-scoped locks", "risk-free", `${key} 开头的 Key`, `${key}proj-****…abcd`];
   const wrong = [
     ...mustMatch.filter((one) => !CREDENTIAL.test(one)).map((one) => `should match: ${one}`),

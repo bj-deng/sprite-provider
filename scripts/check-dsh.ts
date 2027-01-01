@@ -815,23 +815,32 @@ async function main(): Promise<number> {
       /palette:\s*Number\(draft\.sheet\.palette\)\s*\|\|\s*0/.test(panel));
     // "未设置 · 来源：环境变量" read as a contradiction. The line must name the variable instead.
     check("panel: an environment key is named, not called unset",
-      /环境变量读取/.test(panel) && !/未设置 · 来源/.test(panel));
+      /来源：环境变量/.test(panel) && !/未设置 · 来源/.test(panel));
     // A key that is set has to look set. A password box with nothing in it reads as "no credentials"
     // even when the variable supplies one, so the card shows the mask as text — and as text it can be
     // made unselectable, which an input's value cannot (2026-01).
     check("panel: a set key shows as a mask, not as an empty box",
-      /slot\.apiKeySet/.test(panel) && /keyMask/.test(panel) && /userSelect:\s*"none"/.test(panel));
+      /slot\.apiKeySet && !replacing\[one\.id\]/.test(panel) && /S\.keyBox/.test(panel) && /userSelect:\s*"none"/.test(panel));
     check("panel: the masked key is not copyable from the page",
-      !/apiKey.*select\(\)/i.test(panel) && /cursor:\s*"default"/.test(panel.slice(panel.indexOf("keyMask: {"))));
-    // Endpoint and model are filled with what a call would use; the inherited style marks a value nobody
-    // typed, so "default" and "mine" never look alike.
+      !/apiKey.*select\(\)/i.test(panel) && /cursor:\s*"default"/.test(panel.slice(panel.indexOf("S.keyValue = {"))));
+    // The mask and the input share one box, switched by "更换": stacking the input under the mask read
+    // as two separate key fields (2026-01, user report).
+    check("panel: one key box, not a mask stacked on an input",
+      (panel.match(/slot\.apiKeySet && !replacing\[one\.id\]/g) ?? []).length === 1
+        && /setReplacing\(\{ \.\.\.replacing, \[one\.id\]: true \}\)/.test(panel)
+        && /children: "更换"/.test(panel));
+    // Endpoint and model are filled with what a call would use; the dimmed style marks a value nobody
+    // typed. It must be derived from `input`, or the box loses its border and padding and reads as
+    // broken instead of as a default (2026-01, user report).
     check("panel: endpoint and model boxes show the default instead of a placeholder",
-      /inputInherited/.test(panel) && /baseUrlInherited/.test(panel) && /modelInherited/.test(panel));
-    // A file written by an older version holds the default value spelled out. Calling that "已自定义" reads
-    // as if the user had chosen it, so a stored value equal to its default says so instead.
-    check("panel: a stored value equal to the default is not called custom",
-      /与默认值相同（已保存）/.test(panel)
-        && (panel.match(/"与默认值相同（已保存）"/g) ?? []).length === 2);
+      /S\.inputDefault = \{ \.\.\.S\.input, color: C\.dim \}/.test(panel)
+        && /baseUrlInherited/.test(panel) && /modelInherited/.test(panel));
+    // Where the value came from is a chip beside the label, not a third line of explanation.
+    check("panel: a field says 默认 or 已保存 beside its label",
+      /aside: slot\.modelInherited \? "默认" : slot\.model \? "已保存" : "可选"/.test(panel)
+        && /aside: slot\.baseUrlInherited \? "默认" : "已保存"/.test(panel)
+        && !/已自定义/.test(panel)
+        && !/默认值，改了就按你填的/.test(panel));
     // Showing a default is not the same as storing it: a save sends an endpoint or model only for the
     // boxes someone typed into, or every untouched install would pin today's default into the file.
     check("panel: an untouched endpoint is not written into the file",

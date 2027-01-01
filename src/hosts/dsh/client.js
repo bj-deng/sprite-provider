@@ -173,23 +173,53 @@ window.__ModuleLoader__.load({
       cardBody: { display: "flex", flexDirection: "column", gap: "12px", padding: "2px 12px 13px" },
       // A filled box nobody typed into: same shape as `input`, dimmed, so "this is what a call uses"
       // and "this is what I typed" never look alike.
-      inputInherited: { color: C.dim, fontStyle: "italic" },
-      // The masked key: text, unselectable, monospaced, on a chip so it reads as a value being shown
-      // rather than a field waiting for input.
-      keyMask: {
-        padding: "7px 10px",
-        border: "1px solid " + C.line,
-        borderRadius: "8px",
-        background: "rgba(127,127,127,.08)",
-        fontFamily: "ui-monospace, monospace",
-        fontSize: "12.5px",
-        letterSpacing: ".02em",
-        userSelect: "none",
-        cursor: "default",
-        wordBreak: "break-all",
-      },
       path: { fontSize: "11.5px", color: C.dim, wordBreak: "break-all", fontFamily: "ui-monospace, monospace" },
     };
+
+    // Derived from `input`, not written out again: a value carried over from the defaults is still a
+    // field, and a field with no border or padding reads as broken rather than as "not yours yet".
+    S.inputDefault = { ...S.input, color: C.dim };
+    // The key line: one box, whether it shows a key or waits for a new one.
+    S.keyBox = {
+      ...S.input,
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "10px",
+      paddingRight: "6px",
+    };
+    S.keyValue = {
+      fontFamily: "ui-monospace, monospace",
+      fontSize: "12.5px",
+      letterSpacing: ".02em",
+      userSelect: "none",
+      cursor: "default",
+      overflow: "hidden",
+      textOverflow: "ellipsis",
+      whiteSpace: "nowrap",
+    };
+    S.linkButton = {
+      border: "none",
+      background: "transparent",
+      color: C.accent,
+      fontSize: "12px",
+      padding: "0 2px",
+      cursor: "pointer",
+    };
+    // Label on the left, state on the right: the box says what the value is, the chip says where it
+    // came from, and no third line is needed to explain it.
+    S.fieldHead = { display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: "8px" };
+    S.chip = {
+      fontSize: "11px",
+      lineHeight: "17px",
+      padding: "0 7px",
+      borderRadius: "999px",
+      border: "1px solid " + C.line,
+      color: C.dim,
+      whiteSpace: "nowrap",
+    };
+    S.chipOn = { ...S.chip, color: C.good, borderColor: "rgba(47,158,107,.45)" };
+    S.captionRow = { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" };
 
     // The three adapters `src/core/providers/` actually implements. A card can only exist here if the
     // code behind it exists: the panel never offers a vendor it cannot call.
@@ -239,13 +269,6 @@ window.__ModuleLoader__.load({
       ["cast", "cast 施法"],
     ];
 
-    const SOURCE_TEXT = {
-      file: "设置文件",
-      patch: "profile 配置",
-      environment: "环境变量",
-      none: "未设置",
-    };
-
     // Same names the host reads when a slot is empty (`core/settings.ts` keySource).
     const ENV_NAME = {
       qwen: "DASHSCOPE_API_KEY",
@@ -278,7 +301,13 @@ window.__ModuleLoader__.load({
       return jsxs("div", {
         style: props.half ? S.half : S.field,
         children: [
-          jsx("label", { style: S.label, children: props.label }),
+          jsxs("div", {
+            style: S.fieldHead,
+            children: [
+              jsx("label", { style: S.label, children: props.label }),
+              props.aside ? jsx("span", { style: props.asideOn ? S.chipOn : S.chip, children: props.aside }) : null,
+            ],
+          }),
           props.children,
           props.hint ? jsx("span", { style: S.caption, children: props.hint }) : null,
         ],
@@ -288,6 +317,10 @@ window.__ModuleLoader__.load({
     function Panel() {
       const [draft, setDraft] = useState(null);
       const [keys, setKeys] = useState({ qwen: "", doubao: "", openaiCompatible: "" });
+      // Which key line is open for typing. A card with a key shows the mask in a box; "更换" turns that
+      // same box into an input, and 取消 turns it back.
+      const [replacing, setReplacing] = useState({});
+
       // Everything on the page is a foldable card. Groups start folded except the one you came for:
       // the first provider is open, so a fresh install shows a Key box without hunting.
       const [open, setOpen] = useState({ sheet: false, output: false, cli: false, advanced: false });
@@ -411,12 +444,14 @@ window.__ModuleLoader__.load({
           setDraft(config);
           touched.current = {};
           setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+          setReplacing({});
           setNote(quiet ? "" : "已保存。下一次调用生效。");
         } catch (err) {
           // The write may have landed and only the reply been lost: read back before claiming failure.
           try {
             setDraft(await readConfigPatiently(6));
             setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+          setReplacing({});
             setNote(quiet ? "" : "已保存（回复未返回，配置已重新读到）。");
           } catch {
             setError(err.message);
@@ -465,19 +500,15 @@ window.__ModuleLoader__.load({
       const keyHint = (one) => {
         const slot = draft[one.slot] || {};
         const source = slot.apiKeySource || (draft.keySource && draft.keySource[one.id]) || "none";
-        // The mask is what a call would use, whichever of the three places it lives in. "已保存" is kept
-        // for the file only: the file is the one place this page writes, so it is the one place where
-        // that word is true.
-        if (slot.apiKeySet) {
-          if (source === "file") return "已保存 " + slot.apiKey + " · 来源：" + SOURCE_TEXT[source];
-          if (source === "patch") return "来自 profile 配置：" + slot.apiKey + "（文件里没有，保存只写本页的）";
-          if (source === "environment") return "从 " + ENV_NAME[one.id] + " 环境变量读取：" + slot.apiKey + "（文件里不存 Key）";
-          return "";
-        }
-        // A line reading "not set" while the source says environment variable is a contradiction: the
-        // file has none, the key comes from a variable. Name that variable, and say what to do with none.
-        if (source === "environment") return "从 " + ENV_NAME[one.id] + " 环境变量读取，文件里不存 Key";
-        return "未设置：在输入框填一个，或设 " + ENV_NAME[one.id];
+        // Where the key came from, in as few words as the fact allows. The box above already shows the
+        // mask, so printing it again here says nothing and reads as a second key.
+        if (source === "file") return "来源：设置文件";
+        if (source === "patch") return "来源：profile 配置";
+        if (source === "environment") return "来源：环境变量 " + ENV_NAME[one.id];
+        if (slot.apiKeySet) return "来源：已设置";
+        // A line reading "not set" while a variable is named is not a contradiction once it says what to
+        // do about it.
+        return "未设置：填到上面的框，或设 " + ENV_NAME[one.id] + " 环境变量";
       };
 
       // The answer to a card's button, rendered under that button. `slot` is which button asked.
@@ -536,26 +567,62 @@ window.__ModuleLoader__.load({
                   jsxs("div", {
                     style: S.field,
                     children: [
-                      jsx("label", { style: S.label, children: "API Key" }),
-                      // The mask is shown as text, not as a value inside the box: text can be given
-                      // `user-select: none`, so the page says "a key is set" without becoming a place to
-                      // copy it from. The box below stays for typing a new one.
-                      slot.apiKeySet
-                        ? jsx("div", {
-                            style: S.keyMask,
-                            title: "只显示前 6 位与后 4 位；不能选中复制，页面也不保存完整 Key",
-                            children: slot.apiKey,
-                          })
-                        : null,
-                      jsx("input", {
-                        style: S.input,
-                        type: "password",
-                        autoComplete: "off",
-                        placeholder: slot.apiKeySet ? "换一个 Key（留空 = 不改动）" : one.keyPlaceholder,
-                        value: keys[one.keysKey],
-                        onChange: (event) => setKeys({ ...keys, [one.keysKey]: event.target.value }),
+                      jsxs("div", {
+                        style: S.fieldHead,
+                        children: [
+                          jsx("label", { style: S.label, children: "API Key" }),
+                          jsx("span", {
+                            style: slot.apiKeySet ? S.chipOn : S.chip,
+                            children: slot.apiKeySet ? "已配置" : "未填写",
+                          }),
+                        ],
                       }),
-                      jsx("span", { style: S.caption, children: keyHint(one) }),
+                      // One box either way. With a key it shows the mask, which is text and so can be
+                      // made unselectable ("更换" swaps that box for an input); stacking a second box
+                      // under the mask read as two separate fields.
+                      slot.apiKeySet && !replacing[one.id]
+                        ? jsxs("div", {
+                            style: S.keyBox,
+                            children: [
+                              jsx("span", {
+                                style: S.keyValue,
+                                title: "只显示前 6 位与后 4 位；不能选中复制",
+                                children: slot.apiKey,
+                              }),
+                              jsx("button", {
+                                type: "button",
+                                style: S.linkButton,
+                                onClick: () => setReplacing({ ...replacing, [one.id]: true }),
+                                children: "更换",
+                              }),
+                            ],
+                          })
+                        : jsx("input", {
+                            style: S.input,
+                            type: "password",
+                            autoComplete: "off",
+                            autoFocus: !!replacing[one.id],
+                            placeholder: slot.apiKeySet ? "粘贴新的 Key" : one.keyPlaceholder,
+                            value: keys[one.keysKey],
+                            onChange: (event) => setKeys({ ...keys, [one.keysKey]: event.target.value }),
+                          }),
+                      jsxs("div", {
+                        style: S.captionRow,
+                        children: [
+                          jsx("span", { style: S.caption, children: keyHint(one) }),
+                          replacing[one.id]
+                            ? jsx("button", {
+                                type: "button",
+                                style: S.linkButton,
+                                onClick: () => {
+                                  setKeys({ ...keys, [one.keysKey]: "" });
+                                  setReplacing({ ...replacing, [one.id]: false });
+                                },
+                                children: "取消",
+                              })
+                            : null,
+                        ],
+                      }),
                     ],
                   }),
                   jsxs("div", {
@@ -564,13 +631,10 @@ window.__ModuleLoader__.load({
                       jsx(Field, {
                         half: true,
                         label: "模型",
-                        hint: slot.modelInherited
-                          ? "默认值，改了就按你填的"
-                          : slot.model && slot.model === slot.modelDefault
-                            ? "与默认值相同（已保存）"
-                            : "已自定义",
+                        aside: slot.modelInherited ? "默认" : slot.model ? "已保存" : "可选",
+                        asideOn: !slot.modelInherited && !!slot.model,
                         children: jsx("input", {
-                          style: slot.modelInherited ? S.inputInherited : S.input,
+                          style: slot.modelInherited ? S.inputDefault : S.input,
                           placeholder: one.fallback,
                           value: slot.model || "",
                           onChange: (event) => {
@@ -582,13 +646,10 @@ window.__ModuleLoader__.load({
                       jsx(Field, {
                         half: true,
                         label: "端点（Base URL）",
-                        hint: slot.baseUrlInherited
-                          ? "默认值，改了就按你填的"
-                          : slot.baseUrl && slot.baseUrl === slot.baseUrlDefault
-                            ? "与默认值相同（已保存）"
-                            : "已自定义",
+                        aside: slot.baseUrlInherited ? "默认" : "已保存",
+                        asideOn: !slot.baseUrlInherited,
                         children: jsx("input", {
-                          style: slot.baseUrlInherited ? S.inputInherited : S.input,
+                          style: slot.baseUrlInherited ? S.inputDefault : S.input,
                           placeholder: "https://…",
                           value: slot.baseUrl || "",
                           onChange: (event) => {
@@ -838,6 +899,7 @@ window.__ModuleLoader__.load({
                 try {
                   setDraft(await writeConfig({ qwen: { apiKey: "" }, doubao: { apiKey: "" }, openaiCompatible: { apiKey: "" } }));
                   setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+          setReplacing({});
                   setNote("已清除保存的 Key。");
                 } catch (err) {
                   setError(err.message);
@@ -1034,6 +1096,7 @@ window.__ModuleLoader__.load({
                       try {
                         setDraft(await readConfig());
                         setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+          setReplacing({});
                       } catch (err) {
                         setError(err.message);
                       } finally {

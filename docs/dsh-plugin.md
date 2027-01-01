@@ -101,10 +101,12 @@ talks to a vendor itself):
 `GET /config` answers with more than what the file holds. Each provider carries the mask of the key a call
 would actually use — file, then the profile's YAML, then the environment variable — plus `apiKeySet` so the
 page can tell "nothing configured" from "configured, and here is a fingerprint of it", and the endpoint and
-model in effect together with `baseUrlInherited` / `modelInherited`. The page draws that mask as text, which
-is why it can be made unselectable (`user-select: none`); an `<input value>` would be copyable. The defaults it
-draws are italic and unsaved: a save sends an endpoint or model only for the boxes someone typed into, so an
-untouched install never pins today's default into the file.
+model in effect together with `baseUrlInherited` / `modelInherited`. The page draws that mask as text inside
+the same box that would take a new key, which is why it can be made unselectable (`user-select: none`); an
+`<input value>` would be copyable. Pressing「更换」swaps that box for an input in place, so one field never
+turns into two. The defaults it draws use the same input style as a saved value, only dimmer, and a save sends
+an endpoint or model only for the boxes someone typed into, so an untouched install never pins today's default
+into the file.
 
 **One path, one registration.** The first version registered `/config` twice — once for `GET`, once for
 `POST`. The registry refuses the second registration on the same path, the route loop caught that refusal to
