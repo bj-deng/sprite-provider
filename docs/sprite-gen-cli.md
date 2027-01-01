@@ -55,4 +55,8 @@
 
 - vm（python 3.12.11 / Pillow 10.4.0 / NumPy 1.26.4）：`capabilities` 一条 JSON 列出全部 64 个动词与 8 个 provider，其中 `gen.providers` 含 `qwen`；`gen --help` 有 `--transparent`。
 - 参数透传、退出码、超时（`124`）、stderr、目录 diff、alpha 测量：见 `npm run check:cli`（用 `node` + stub 冒充解释器，所以没有 Python 的机器也能跑这些断言）。
-- 未在 Windows Harness 真机跑过 `gen`（那台机器上是否装了能 `import sprite_gen` 的 Python 未知）；工具在这种情况下会明确报"找不到 sprite-gen 命令行"并指到设置页。
+- Windows（Harness 那台机，已装 0.6.0）：
+  - **PATH 上没有 `python` / `python3`，但有 `py` 启动器**：`py -3 -V` → Python 3.14.5（`C:\Users\bjden\AppData\Local\Python\pythoncore-3.14-64`）。`py -m <module>` 的透传是通的（`py -m pip --version` 通过），所以 `interpreters()` 里 `py` 加 `-3` 探测、`-m sprite_gen.cli` 的拼法在这台机上成立——用最小 `sprite_gen` stub 包实测：`locateCli` 找到解释器与根目录，`runSpriteGen` 以 `exit 0` 把 `["gen","--provider","qwen","--out","...x.png","--prompt","a b"]` 原样送到模块（带空格的参数仍是一个元素）。
+  - 这台机上**没有仓库副本**（`sprite_gen/` 只在云主机上），`py -3 -c "import PIL, numpy"` → `No module named 'numpy'`。所以现在调 `sprite_gen_cli` 得到的是这一句，而不是崩栈：
+    `找不到 sprite-gen 命令行。试过：sprite-gen @ PATH。 在设置页「sprite-gen CLI（可选）」里填仓库根目录（含 sprite_gen/cli.py）与 Python 解释器，或直接填一条完整命令（例如 venv 里的 python）。`
+  - 要在这台机启用这条路，两步即可：`py -m pip install "pillow>=13" "numpy>=2"`，再把设置页「仓库根目录」指向一个本仓库的检出（`sprite_gen/` 随仓库走）。不启用也不影响任何原生工具。
