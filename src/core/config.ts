@@ -115,3 +115,172 @@ export function loadQwenConfig(overrides: QwenConfigOverrides = {}): QwenConfig 
     },
   };
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * A generic OpenAI-shaped endpoint: OpenAI itself, or any server that speaks its Images API
+ * (a local Stable Diffusion shim, vLLM, LM Studio, a company gateway).
+ *
+ * Its spec: endpoint, key and model all come from configuration, and its transparency switch is
+ * `background: "transparent"`. What it must NOT do is inherit an assumption from one vendor: a
+ * compatible server may ignore `background`, refuse `size`, or take no key at all. So each of those
+ * is a declaration the host makes — `transparent`, `editMode`, `sendSeed`, `allowNoKey` — and the
+ * provider measures the answer instead of trusting the declaration (see openai-compatible.ts).
+ * ------------------------------------------------------------------------------------------- */
+
+/** How this endpoint can deliver transparency, as its host declares it. */
+export type CompatTransparency = "native" | "chroma" | "unsupported";
+
+/** Where a reference image goes: `inline` in `image` on the generation endpoint, or as a `/images/edits` part. */
+export type CompatEditMode = "inline" | "multipart";
+
+export interface OpenAICompatibleConfig {
+  /** The key, or undefined when the endpoint takes none and `allowNoKey` is on. */
+  apiKey?: string;
+  /** The API root without the verb; a trailing `/images/generations` is tolerated and stripped. */
+  baseUrl: string;
+  /** The model, or undefined: the body then carries no `model` and the server picks its own. */
+  model?: string;
+  transparent: CompatTransparency;
+  editMode: CompatEditMode;
+  /** Whether `seed` may be sent. Off by default: most compatible servers ignore it, and a silently ignored knob
+   *  is worse than an absent one. */
+  sendSeed: boolean;
+  /** Sent as `output_format` when set (a strict gpt-image endpoint needs `png` beside a transparent background). */
+  outputFormat?: string;
+  timeoutMs?: number;
+  retries?: number;
+  source: {
+    apiKey: "options" | "env" | "anonymous";
+    baseUrl: "options" | "env" | "default";
+    model: "options" | "env" | "none";
+  };
+}
+
+/** The Images API root. Override it with the endpoint variable; it is only the default for OpenAI itself. */
+export const OPENAI_COMPAT_DEFAULT_BASE_URL = "https://api.openai.com/v1";
+
+export interface OpenAICompatibleConfigOverrides {
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  transparent?: CompatTransparency | string;
+  editMode?: CompatEditMode | string;
+  sendSeed?: boolean;
+  outputFormat?: string;
+  /** Let an endpoint that needs no key run without one. Off by default: a missing key stays a loud error. */
+  allowNoKey?: boolean;
+  timeoutMs?: number;
+  retries?: number;
+  apiKeyEnv?: string;
+  baseUrlEnv?: string;
+  modelEnv?: string;
+  env?: NodeJS.ProcessEnv;
+}
+
+const COMPAT_TRANSPARENCY: ReadonlySet<string> = new Set(["native", "chroma", "unsupported"]);
+const COMPAT_EDIT_MODES: ReadonlySet<string> = new Set(["inline", "multipart"]);
+
+function truthy(value: string | undefined): boolean {
+  return /^(1|true|yes|on)$/i.test((value ?? "").trim());
+}
+
+/** Read one of the compatibility declarations, naming the variable when the value is not one of its choices. */
+function choice<T extends string>(
+  value: string | undefined,
+  allowed: ReadonlySet<string>,
+  variable: string,
+  provider: string,
+  fallback: T,
+): T {
+  const text = (value ?? "").trim().toLowerCase();
+  if (!text) return fallback;
+  if (!allowed.has(text)) {
+    throw new ProviderError({
+      provider,
+      code: "bad-request",
+      message: `${provider}: ${variable}=${value} is not one of ${[...allowed].join(" / ")}`,
+    });
+  }
+  return text as T;
+}
+
+/**
+ * Read the settings of an OpenAI-shaped endpoint. Throws `missing-credential` when there is no key and the
+ * endpoint was not declared keyless.
+ *
+ * A model is optional here, unlike the vendors: `model: undefined` means the body carries no `model` at all
+ * and the server answers with its own default, which is the only honest request for a server whose models
+ * this layer has never heard of.
+ */
+export function loadOpenAICompatibleConfig(
+  overrides: OpenAICompatibleConfigOverrides = {},
+): OpenAICompatibleConfig {
+  const provider = "openai-compatible";
+  const env = overrides.env ?? process.env;
+  const apiKeyEnv = overrides.apiKeyEnv ?? "OPENAI_COMPAT_API_KEY";
+  const baseUrlEnv = overrides.baseUrlEnv ?? "OPENAI_COMPAT_BASE_URL";
+  const modelEnv = overrides.modelEnv ?? "OPENAI_COMPAT_MODEL";
+
+  const [apiKey, keyFrom] = pick(overrides.apiKey, env[apiKeyEnv], undefined);
+  const [baseUrl, urlFrom] = pick(overrides.baseUrl, env[baseUrlEnv], OPENAI_COMPAT_DEFAULT_BASE_URL);
+  const [model, modelFrom] = pick(overrides.model, env[modelEnv], undefined);
+  const allowNoKey = overrides.allowNoKey ?? truthy(env["OPENAI_COMPAT_ALLOW_NO_KEY"]);
+
+  if (!apiKey && !allowNoKey) {
+    throw new ProviderError({
+      provider,
+      code: "missing-credential",
+      message:
+        `${provider}: no API key. Set ${apiKeyEnv} in the environment, or pass apiKey in the provider ` +
+        `options. For an endpoint that needs no key (a local server), set OPENAI_COMPAT_ALLOW_NO_KEY=1 ` +
+        `or pass allowNoKey: true — never hard-code a key.`,
+    });
+  }
+  if (!baseUrl) {
+    throw new ProviderError({
+      provider,
+      code: "bad-request",
+      message: `${provider}: baseUrl is empty; set ${baseUrlEnv} or pass baseUrl.`,
+    });
+  }
+
+  return {
+    ...(apiKey === undefined ? {} : { apiKey }),
+    baseUrl: baseUrl.replace(/\/+$/, "").replace(/\/images\/(generations|edits)$/, ""),
+    ...(model === undefined ? {} : { model }),
+    transparent: choice(overrides.transparent ?? env["OPENAI_COMPAT_TRANSPARENT"], COMPAT_TRANSPARENCY,
+      "OPENAI_COMPAT_TRANSPARENT", provider, "native"),
+    editMode: choice(overrides.editMode ?? env["OPENAI_COMPAT_EDIT_MODE"], COMPAT_EDIT_MODES,
+      "OPENAI_COMPAT_EDIT_MODE", provider, "inline"),
+    sendSeed: overrides.sendSeed ?? truthy(env["OPENAI_COMPAT_SEND_SEED"]),
+    ...(overrides.outputFormat ?? env["OPENAI_COMPAT_OUTPUT_FORMAT"]
+      ? { outputFormat: (overrides.outputFormat ?? env["OPENAI_COMPAT_OUTPUT_FORMAT"])?.trim() }
+      : {}),
+    timeoutMs: overrides.timeoutMs,
+    retries: overrides.retries,
+    source: {
+      apiKey: apiKey ? (keyFrom === "default" ? "options" : keyFrom) : "anonymous",
+      baseUrl: urlFrom,
+      model: model === undefined ? "none" : modelFrom === "default" ? "none" : modelFrom,
+    },
+  };
+}
+
+/**
+ * The capability declaration alone, read without a key: what a host shows in a picker before anything runs.
+ *
+ * Registration must never require a credential, so this reads only the three declarations and treats a bad
+ * value as a `generate`-time error rather than throwing here.
+ */
+export function openAICompatibleCapabilities(
+  overrides: OpenAICompatibleConfigOverrides = {},
+): { transparent: CompatTransparency; editMode: CompatEditMode; sendSeed: boolean } {
+  const env = overrides.env ?? process.env;
+  const transparent = (overrides.transparent ?? env["OPENAI_COMPAT_TRANSPARENT"] ?? "").trim().toLowerCase();
+  const editMode = (overrides.editMode ?? env["OPENAI_COMPAT_EDIT_MODE"] ?? "").trim().toLowerCase();
+  return {
+    transparent: (COMPAT_TRANSPARENCY.has(transparent) ? transparent : "native") as CompatTransparency,
+    editMode: (COMPAT_EDIT_MODES.has(editMode) ? editMode : "inline") as CompatEditMode,
+    sendSeed: overrides.sendSeed ?? truthy(env["OPENAI_COMPAT_SEND_SEED"]),
+  };
+}

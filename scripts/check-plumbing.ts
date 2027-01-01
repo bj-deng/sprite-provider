@@ -1,5 +1,5 @@
 /**
- * Offline plumbing check — not a substitute for scripts/verify-qwen.ts.
+ * Offline plumbing check — not a substitute for scripts/verify-qwen.ts or scripts/verify-compat.ts.
  *
  * A local stub endpoint stands in for the live one so the request shaping can be
  * inspected without a key: does `transparent` really become `force_rgba`? is
@@ -7,6 +7,11 @@
  * at all when the prompt already asks for it? does a base64
  * answer really land on disk as an RGBA PNG? Does image-to-image really go to the
  * same endpoint with an `image` field?
+ *
+ * The second half does the same for the generic OpenAI-compatible provider: is the endpoint and its
+ * authorization what the configuration said? does an unconfigured model really stay out of the body? does
+ * `transparent` become `background: "transparent"` — and does an endpoint that ignores it get reported as
+ * opaque instead of being believed? does the multipart edit path really go to `/images/edits`?
  *
  * `npm run check:plumbing`
  */
@@ -18,7 +23,10 @@ import path from "node:path";
 
 import sharp from "sharp";
 
-import { ProviderError } from "../src/core/index.js";
+import { ProviderError, SERVER_DEFAULT_MODEL } from "../src/core/index.js";
+import { OPENAI_COMPAT_DEFAULT_BASE_URL } from "../src/core/config.js";
+import { loadOpenAICompatibleConfig } from "../src/core/config.js";
+import { OpenAICompatibleProvider } from "../src/core/providers/openai-compatible.js";
 import { QwenProvider, TRANSPARENT_SENTENCE } from "../src/core/providers/qwen.js";
 
 const PROMPT = "一个红色药水图标";
@@ -26,6 +34,16 @@ const PROMPT = "一个红色药水图标";
 interface Captured {
   url: string;
   authorization: string | undefined;
+  body: Record<string, unknown>;
+}
+
+interface CompatCaptured {
+  method: string;
+  url: string;
+  headers: Record<string, string | string[] | undefined>;
+  contentType: string | undefined;
+  /** The raw body: JSON for a generation, the multipart text for an edit. */
+  text: string;
   body: Record<string, unknown>;
 }
 
@@ -47,6 +65,19 @@ async function makeTransparentPng(): Promise<Buffer> {
   return sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
 
+/** A 16×16 opaque RGB PNG: what a compatible server sends when it ignores the transparent background. */
+async function makeOpaquePng(): Promise<Buffer> {
+  const width = 16;
+  const height = 16;
+  const raw = Buffer.alloc(width * height * 3);
+  for (let i = 0; i < width * height; i += 1) {
+    raw[i * 3] = 220;
+    raw[i * 3 + 1] = 40;
+    raw[i * 3 + 2] = 40;
+  }
+  return sharp(raw, { raw: { width, height, channels: 3 } }).png().toBuffer();
+}
+
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -58,6 +89,7 @@ function readBody(req: IncomingMessage): Promise<string> {
 
 async function main(): Promise<number> {
   const png = await makeTransparentPng();
+  const opaquePng = await makeOpaquePng();
   const captured: Captured[] = [];
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -82,8 +114,38 @@ async function main(): Promise<number> {
   const port = (server.address() as AddressInfo).port;
   const baseUrl = `http://127.0.0.1:${port}/compatible-mode/v1`;
 
+  // The generic OpenAI-compatible endpoint's stand-in: it records the method, the headers and the raw body
+  // (multipart included) and answers with whatever picture `compatAnswer` holds at that moment.
+  let compatAnswer = png;
+  const compatAsked: CompatCaptured[] = [];
+  const compatServer = createServer((req: IncomingMessage, res: ServerResponse) => {
+    void (async () => {
+      const text = await readBody(req);
+      let body: Record<string, unknown> = {};
+      try {
+        body = text.startsWith("{") ? (JSON.parse(text) as Record<string, unknown>) : {};
+      } catch {
+        body = {};
+      }
+      compatAsked.push({
+        method: req.method ?? "",
+        url: req.url ?? "",
+        headers: req.headers,
+        contentType: req.headers["content-type"],
+        text,
+        body,
+      });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ created: 1, data: [{ b64_json: compatAnswer.toString("base64") }] }));
+    })();
+  });
+  await new Promise<void>((resolve) => compatServer.listen(0, "127.0.0.1", resolve));
+  const compatPort = (compatServer.address() as AddressInfo).port;
+  const compatBase = `http://127.0.0.1:${compatPort}/v1`;
+
   const workDir = await mkdtemp(path.join(os.tmpdir(), "qwen-plumbing-"));
   const refFile = path.join(workDir, "ref.png");
+  const compatOut = path.join(workDir, "compat-out");
   const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
   const check = (name: string, ok: boolean, detail?: string): void => {
     checks.push(detail === undefined ? { name, ok } : { name, ok, detail });
@@ -172,7 +234,150 @@ async function main(): Promise<number> {
     }
     check("missing key refused as missing-credential", refused);
     check("no request made without a key", captured.length === 3, String(captured.length));
+
+    // ---- A generic OpenAI-compatible endpoint ------------------------------------------------
+    const compatEnv = { OPENAI_COMPAT_API_KEY: "compat-key", OPENAI_COMPAT_BASE_URL: compatBase };
+    const compat = new OpenAICompatibleProvider({ env: compatEnv });
+
+    const c2i = await compat.generate({
+      provider: "openai-compatible",
+      prompt: PROMPT,
+      transparent: true,
+      size: "1536x1024",
+      outputDir: compatOut,
+    });
+    const c0 = compatAsked[0];
+    check("compat: endpoint path", c0?.url === "/v1/images/generations", c0?.url);
+    check("compat: POST", c0?.method === "POST", c0?.method);
+    check("compat: auth header", c0?.headers.authorization === "Bearer compat-key", String(c0?.headers.authorization));
+    check("compat: no model when none configured", c0 !== undefined && !("model" in c0.body),
+      JSON.stringify(Object.keys(c0?.body ?? {})));
+    check("compat: background transparent", c0?.body["background"] === "transparent", String(c0?.body["background"]));
+    check("compat: no output_format unless declared", c0 !== undefined && !("output_format" in c0.body));
+    check("compat: size passed through", c0?.body["size"] === "1536x1024", String(c0?.body["size"]));
+    check("compat: prompt + alpha sentence", c0?.body["prompt"] === `${PROMPT} ${TRANSPARENT_SENTENCE}`,
+      String(c0?.body["prompt"]));
+    check("compat: alpha sentence reported",
+      (c2i.warnings ?? []).some((w) => w.includes("transparent-background sentence")),
+      JSON.stringify(c2i.warnings ?? []));
+    check("compat: report names no invented model", c2i.model === SERVER_DEFAULT_MODEL, c2i.model);
+    check("compat: transparency measured, not assumed", c2i.transparent === true);
+
+    // A prompt that already names transparency, and a seed the server was not declared to take.
+    const NAMED_TRANSPARENT = "一个红色药水图标，透明背景";
+    const seeded = await compat.generate({
+      provider: "openai-compatible",
+      prompt: NAMED_TRANSPARENT,
+      transparent: true,
+      seed: 7,
+      outputDir: compatOut,
+    });
+    const c1 = compatAsked[1];
+    check("compat: prompt naming transparency untouched", c1?.body["prompt"] === NAMED_TRANSPARENT,
+      String(c1?.body["prompt"]));
+    check("compat: seed not sent undeclared", c1 !== undefined && !("seed" in c1.body),
+      JSON.stringify(Object.keys(c1?.body ?? {})));
+    check("compat: seed refusal said out loud",
+      (seeded.warnings ?? []).some((w) => w.includes("seed not sent")),
+      JSON.stringify(seeded.warnings ?? []));
+
+    // Image-to-image, inline: `image` on the generation endpoint.
+    const ci2i = await compat.generate({
+      provider: "openai-compatible",
+      prompt: "把药水改成蓝色",
+      referenceImage: refFile,
+      outputDir: compatOut,
+    });
+    const c2 = compatAsked[2];
+    check("compat: i2i same endpoint", c2?.url === "/v1/images/generations", c2?.url);
+    check(
+      "compat: i2i sends image data url",
+      typeof c2?.body["image"] === "string" && String(c2.body["image"]).startsWith("data:image/png;base64,"),
+    );
+    check("compat: i2i writes a file", ci2i.files.length === 1);
+
+    // Image-to-image, multipart: the documented `/images/edits`.
+    const edits = new OpenAICompatibleProvider({
+      env: { ...compatEnv, OPENAI_COMPAT_EDIT_MODE: "multipart" },
+    });
+    await edits.generate({
+      provider: "openai-compatible",
+      prompt: "把药水改成蓝色",
+      referenceImage: refFile,
+      transparent: true,
+      outputDir: compatOut,
+    });
+    const c3 = compatAsked[3];
+    check("compat: edits path", c3?.url === "/v1/images/edits", c3?.url);
+    check("compat: edits is multipart with a boundary",
+      typeof c3?.contentType === "string" && c3.contentType.startsWith("multipart/form-data; boundary="),
+      String(c3?.contentType));
+    check("compat: edits carries prompt and image parts",
+      (c3?.text ?? "").includes('name="prompt"') && (c3?.text ?? "").includes('name="image"'),
+      (c3?.text ?? "").slice(0, 80));
+
+    // Declared chroma: no background field at all, and the report says alpha is not the endpoint's.
+    const chroma = new OpenAICompatibleProvider({
+      env: { ...compatEnv, OPENAI_COMPAT_TRANSPARENT: "chroma" },
+    });
+    const chromaRun = await chroma.generate({
+      provider: "openai-compatible",
+      prompt: PROMPT,
+      transparent: true,
+      outputDir: compatOut,
+    });
+    const c4 = compatAsked[4];
+    check("compat: chroma sends no background", c4 !== undefined && !("background" in c4.body),
+      JSON.stringify(Object.keys(c4?.body ?? {})));
+    check("compat: chroma result is not called transparent", chromaRun.transparent === false);
+    check("compat: chroma key pass said out loud",
+      (chromaRun.warnings ?? []).some((w) => w.includes("key pass")),
+      JSON.stringify(chromaRun.warnings ?? []));
+
+    // The endpoint ignores the switch and answers RGB: believed or measured?
+    compatAnswer = opaquePng;
+    const ignored = await compat.generate({
+      provider: "openai-compatible",
+      prompt: PROMPT,
+      transparent: true,
+      outputDir: compatOut,
+    });
+    compatAnswer = png;
+    check("compat: RGB answer is not reported transparent", ignored.transparent === false);
+    check("compat: ignored switch said out loud",
+      (ignored.warnings ?? []).some((w) => w.includes("no alpha channel")),
+      JSON.stringify(ignored.warnings ?? []));
+    check("compat: the file is still written", ignored.files.length === 1);
+
+    // An endpoint that needs no key, declared as such, sends no authorization and is not refused.
+    const before = compatAsked.length;
+    const compatKeyless = new OpenAICompatibleProvider({
+      env: { OPENAI_COMPAT_ALLOW_NO_KEY: "1", OPENAI_COMPAT_BASE_URL: compatBase },
+    });
+    await compatKeyless.generate({ provider: "openai-compatible", prompt: PROMPT, outputDir: compatOut });
+    const c5 = compatAsked[before];
+    check("compat: keyless endpoint sends no authorization", c5 !== undefined && c5.headers.authorization === undefined,
+      String(c5?.headers.authorization));
+
+    // Without that declaration a missing key is a loud, typed failure and no request is made.
+    const beforeRefusal = compatAsked.length;
+    const noKeyNoDeclaration = new OpenAICompatibleProvider({ env: { OPENAI_COMPAT_BASE_URL: compatBase } });
+    let compatRefused = false;
+    try {
+      await noKeyNoDeclaration.generate({ provider: "openai-compatible", prompt: PROMPT, outputDir: compatOut });
+    } catch (err) {
+      compatRefused = err instanceof ProviderError && err.code === "missing-credential";
+    }
+    check("compat: missing key refused as missing-credential", compatRefused);
+    check("compat: no request made without a key", compatAsked.length === beforeRefusal,
+      String(compatAsked.length));
+
+    // The documented default root, when nothing says otherwise.
+    const defaults = loadOpenAICompatibleConfig({ env: { OPENAI_COMPAT_API_KEY: "k" } });
+    check("compat: default root is api.openai.com/v1", defaults.baseUrl === OPENAI_COMPAT_DEFAULT_BASE_URL,
+      defaults.baseUrl);
   } finally {
+    await new Promise<void>((resolve) => compatServer.close(() => resolve()));
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });
   }

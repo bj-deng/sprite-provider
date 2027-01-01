@@ -11,7 +11,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:qwen": "tsx scripts/verify-qwen.ts",
-    "check:plumbing": "tsx scripts/check-plumbing.ts"
+    "check:plumbing": "tsx scripts/check-plumbing.ts",
+    "verify:compat": "tsx scripts/verify-compat.ts"
   },
   "dependencies": {
     "sharp": "0.35.6"

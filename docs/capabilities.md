@@ -69,7 +69,7 @@ its `--help` and its doc ([docs/README.md](README.md)).
 
 | Verb | Providers | Paid |
 |---|---|---|
-| `gen`, `gen-set`, `logo` | `openai` (`--provider openai`), `xai` (`--provider grok`), `higgsfield` (`--provider higgsfield` on its API key), `gemini` (`--provider gemini`), `qwen` (`--provider qwen` on `DASHSCOPE_API_KEY`), `doubao` (`--provider doubao` on `ARK_API_KEY`); codex, `agy` (`--provider antigravity`) and the `higgsfield` CLI run on their own logins | yes |
+| `gen`, `gen-set`, `logo` | `openai` (`--provider openai`; `SPRITE_GEN_OPENAI_BASE_URL` moves it to any OpenAI-compatible endpoint, [openai-compatible.md](openai-compatible.md)), `xai` (`--provider grok`), `higgsfield` (`--provider higgsfield` on its API key), `gemini` (`--provider gemini`), `qwen` (`--provider qwen` on `DASHSCOPE_API_KEY`), `doubao` (`--provider doubao` on `ARK_API_KEY`); codex, `agy` (`--provider antigravity`) and the `higgsfield` CLI run on their own logins | yes |
 | `pixel-draw` | `anthropic` | yes |
 | `curation` | `xai` (the reroll and in-between buttons on grok; codex on its own login) | yes |
 | `video`, `video-set` | `xai`, `higgsfield` (`--provider higgsfield`, `video-set --video-provider higgsfield`) | yes |

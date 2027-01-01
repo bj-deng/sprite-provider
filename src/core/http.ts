@@ -30,20 +30,15 @@ function timedOut(err: unknown): boolean {
   );
 }
 
-async function postJsonOnce<T>(
+async function requestOnce<T>(
   url: string,
-  body: unknown,
+  makeInit: () => RequestInit,
   opts: RequestOptions,
   timeoutMs: number,
 ): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json", ...opts.headers },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    res = await fetch(url, { ...makeInit(), signal: AbortSignal.timeout(timeoutMs) });
   } catch (err) {
     if (timedOut(err)) {
       throw new ProviderError({
@@ -78,10 +73,10 @@ async function postJsonOnce<T>(
   }
 }
 
-/** POST a JSON body, retrying only what is worth retrying. Parses the answer as JSON. */
-export async function postJson<T>(
+/** Send one POST, retrying only what is worth retrying, and parse the answer as JSON. */
+async function postWithRetry<T>(
   url: string,
-  body: unknown,
+  makeInit: () => RequestInit,
   opts: RequestOptions,
 ): Promise<T> {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -91,7 +86,7 @@ export async function postJson<T>(
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     if (attempt > 0) await sleep(700 * attempt);
     try {
-      return await postJsonOnce<T>(url, body, opts, timeoutMs);
+      return await requestOnce<T>(url, makeInit, opts, timeoutMs);
     } catch (err) {
       if (!(err instanceof ProviderError)) throw err;
       last = err;
@@ -107,6 +102,40 @@ export async function postJson<T>(
       message: `${opts.provider}: request failed`,
     })
   );
+}
+
+/** POST a JSON body, retrying only what is worth retrying. Parses the answer as JSON. */
+export async function postJson<T>(
+  url: string,
+  body: unknown,
+  opts: RequestOptions,
+): Promise<T> {
+  return postWithRetry<T>(
+    url,
+    () => ({
+      method: "POST",
+      headers: { "content-type": "application/json", ...opts.headers },
+      body: JSON.stringify(body),
+    }),
+    opts,
+  );
+}
+
+/**
+ * POST a `multipart/form-data` body — the form `/images/edits` takes, and nothing else here does.
+ *
+ * The boundary is the platform's to write, so `content-type` is never set from here: a caller-supplied
+ * one would carry a boundary no body matches, and the endpoint would read an empty request.
+ */
+export async function postForm<T>(
+  url: string,
+  form: FormData,
+  opts: RequestOptions,
+): Promise<T> {
+  const headers = { ...opts.headers };
+  delete headers["content-type"];
+  delete headers["Content-Type"];
+  return postWithRetry<T>(url, () => ({ method: "POST", headers, body: form }), opts);
 }
 
 /** Download bytes (a provider that answers with a URL instead of base64). */

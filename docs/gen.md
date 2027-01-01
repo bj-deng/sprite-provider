@@ -342,6 +342,14 @@ by the local filename.
 
 API contract: [OpenAI Images](https://developers.openai.com/api/images/).
 
+**A compatible endpoint is this adapter, somewhere else.** No ninth provider is needed for the OpenAI API
+shape: `SPRITE_GEN_OPENAI_BASE_URL` moves these same requests to any server that speaks it (a local
+Stable Diffusion shim, vLLM, LM Studio, a company gateway), and `tests/gen/test_openai_compatible_endpoint.py`
+drives the whole route against a real loopback server — generations, the multipart edits path, and a server
+that answers RGB to a `--transparent` request, which fails rather than publishing an opaque picture. What a
+compatible server may ignore, and what the TypeScript layer's `openai-compatible` provider does about it:
+[OpenAI-compatible endpoints](openai-compatible.md).
+
 ## Higgsfield — its CLI login first, its API key without one
 
 `sprite-gen gen --provider higgsfield` → `HiggsfieldProvider` → `sprite_gen/gen/higgsfield.py`,
@@ -660,56 +668,6 @@ reads it from the environment at call time and writes it nowhere.
 Written new: `gemini_provider.request_body` (the documented request), `_pictures` (the
 pictures of the answer's `model_output` steps, not those of its thinking; the last is
 published) and the adapter itself.
-
-## Qwen — `qwen-image-3.5` over DashScope's compatible mode
-
-`sprite-gen gen --provider qwen` → `QwenProvider` → `sprite_gen/gen/qwen_provider.py`.
-One `POST /images/generations` on `DASHSCOPE_API_KEY` with the model `qwen-image-3.5`, at the
-address [provider addresses](#provider-addresses) documents
-(`SPRITE_GEN_QWEN_BASE_URL`, the Beijing region's compatible mode by default). It is
-**billed per call**; a key that does not belong to the region the address names answers
-HTTP 401 and nothing is drawn. Alibaba documents the per-workspace host
-`https://{WorkspaceId}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`; the default here is
-the region gateway `https://cn-beijing.maas.qianwenaiapi.com/compatible-mode/v1`, which
-answered on the live key (2027-01-01). A workspace that insists on its own host sets the
-variable to it.
-
-
-An edit is the same endpoint with an `image` data URL — the compatible mode has no
-`/images/edits`. One reference at most: this endpoint edits one picture per request.
-
-**Not checked on the live API yet.** No key was at hand when this adapter was written, so
-what the endpoint makes of `force_rgba` and of the seven pixel sizes below is what its
-documents say, not a measurement. Every layer under the request is tested offline
-(`tests/gen/test_qwen_provider.py`); the first run on a real key is what confirms the rest.
-If the model refuses `force_rgba` or paints a flat background, the run fails at
-`chroma.verify_native_alpha` rather than publishing an opaque picture.
-
-| Flag | On this endpoint |
-|---|---|
-| `--ref` | one, sent as an `image` data URL on the same endpoint |
-| `--mask` | refused before the call: the endpoint takes none |
-| `--aspect-ratio` | `1:1` `4:3` `3:4` `16:9` `9:16` `3:2` `2:3`, each a pixel size: `1024x1024`, `1152x864`, `864x1152`, `1280x720`, `720x1280`, `1248x832`, `832x1248`; with none, `1024x1024` |
-| `--size` | one of those pixel sizes, or the tier `1K` / `2K`; `W*H` is read as `WxH`; a side under 256 px, or a size that contradicts the `--aspect-ratio` also given, is refused |
-| `--resolution` | refused before the call: grok Imagine's word, not this endpoint's — a size comes from `--size` or `--aspect-ratio` |
-| `--quality` | refused before the call |
-| `--transparent` | `native`: the body carries `force_rgba: true`; with a `--ref`, `auto` steps down to `chroma` as on every native provider |
-| `--facing` with `--ref` | refused before the call: no vision call here. `logo` marks its text check `unverified` |
-
-The report's `extra` holds `auth_source` (`DASHSCOPE_API_KEY`), `transport`
-(`dashscope-compatible`), `endpoint`, `size`, `force_rgba` and `image_to_image`. Keep the
-key in your secret store and hand it to the one command that needs it: sprite-gen reads it
-from the environment at call time and writes it nowhere.
-
-| Reused from the engine | For |
-|---|---|
-| `base.env_api_key`, `announce_api_billing`, `publish_png`, `GEN_TIMEOUT_SECONDS` | the key, the charge line, publishing the picture, the time limit |
-| `base.read_reference` | reading a `--ref` |
-| `address.url`, `xai.http_json`, `retry.ask`, `refusal.read`, `said` | the address, the transport, what is sent again, refusal lines with the key masked |
-
-Written new: `gen/compat_image.py` — the pieces both OpenAI-shaped endpoints share
-(`data_url`, `items`, `download`, `publish`), so Qwen and Doubao add no second copy of
-them — and the adapter itself: `check_size` / `_size` / `_fields`.
 
 ## Doubao — Seedream over Volcengine Ark
 
