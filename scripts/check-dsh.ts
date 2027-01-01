@@ -692,6 +692,11 @@ async function main(): Promise<number> {
       "panel: no cost-aside chatter under the controls",
       !/不花钱|不计费|不用重启|随便填|一句话让它/.test(panel),
     );
+    // A button's answer is drawn in the card that owns the button. It used to be rendered once, in the
+    // footer, which on this page is a full screen below the 测试连接 you just pressed (2026-01).
+    check("panel: each probe renders its own result line", /resultOf\(one\.id\)/.test(panel) && /resultOf\("cli"\)/.test(panel));
+    const footer = panel.slice(panel.indexOf("style: S.footer"));
+    check("panel: the footer does not double-report a probe", !/tested\.provider/.test(footer));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

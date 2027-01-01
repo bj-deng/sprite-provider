@@ -306,10 +306,14 @@ window.__ModuleLoader__.load({
       }
       if (!draft) return jsx("div", { style: S.caption, children: "读取设置…" });
 
-      const save = async () => {
+      // `quiet` is for the buttons that save as a side effect (检测 CLI): they report the probe, not the write.
+      const save = async (options) => {
+        const quiet = !!(options && options.quiet);
         setBusy("save");
-        setNote("");
-        setTested(null);
+        if (!quiet) {
+          setNote("");
+          setTested(null);
+        }
         try {
           const patch = {
             providers: draft.providers,
@@ -349,13 +353,13 @@ window.__ModuleLoader__.load({
           const config = await writeConfig(patch);
           setDraft(config);
           setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-          setNote("已保存。下一次调用生效。");
+          setNote(quiet ? "" : "已保存。下一次调用生效。");
         } catch (err) {
           // The write may have landed and only the reply been lost: read back before claiming failure.
           try {
             setDraft(await readConfigPatiently(6));
             setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-            setNote("已保存（回复未返回，配置已重新读到）。");
+            setNote(quiet ? "" : "已保存（回复未返回，配置已重新读到）。");
           } catch {
             setError(err.message);
           }
@@ -364,13 +368,15 @@ window.__ModuleLoader__.load({
         }
       };
 
+      // A probe's answer is drawn inside the card that owns the button, not in the footer: the page is
+      // taller than the viewport, so a status line at the bottom is off-screen exactly when it matters.
       const test = async (provider) => {
         setBusy("test-" + provider);
         setTested(null);
         try {
-          setTested(await testProvider(provider));
+          setTested(Object.assign({ slot: provider }, await testProvider(provider)));
         } catch (err) {
-          setTested({ ok: false, provider: provider, detail: err.message });
+          setTested({ ok: false, slot: provider, provider: provider, detail: err.message });
         } finally {
           setBusy("");
         }
@@ -388,6 +394,15 @@ window.__ModuleLoader__.load({
         if (stored) return "已保存 " + stored + " · 来源：" + source;
         return "未设置 · 来源：" + source;
       };
+
+      // The answer to a card's button, rendered under that button. `slot` is which button asked.
+      const resultOf = (slot) =>
+        tested && tested.slot === slot
+          ? jsx("div", {
+              style: { ...S.note, color: tested.ok ? C.good : C.bad },
+              children: (tested.ok ? "✓ " : "✗ ") + tested.provider + "：" + tested.detail,
+            })
+          : null;
 
       // One card per provider, one card per group of settings. A card states its own condition on the
       // header line, so the whole page can be read with everything folded: what is on, what is missing.
@@ -484,6 +499,7 @@ window.__ModuleLoader__.load({
                       children: busy === "test-" + one.id ? "测试中…" : "测试连接",
                     }),
                   }),
+                  resultOf(one.id),
                 ],
               }),
             ],
@@ -801,13 +817,14 @@ window.__ModuleLoader__.load({
                 onClick: async () => {
                   setBusy("cli");
                   setNote("");
+                  setTested(null);
                   try {
                     // Save first: the host reads the file, not this draft, so an unsaved path would be
-                    // tested as the path it is not.
-                    await save();
-                    setTested(await testProvider("cli"));
+                    // tested as the path it is not. Quietly — the answer to this button is the probe.
+                    await save({ quiet: true });
+                    setTested(Object.assign({ slot: "cli" }, await testProvider("cli")));
                   } catch (err) {
-                    setTested({ ok: false, provider: "sprite-gen CLI", detail: err.message });
+                    setTested({ ok: false, slot: "cli", provider: "sprite-gen CLI", detail: err.message });
                   } finally {
                     setBusy("");
                   }
@@ -816,6 +833,7 @@ window.__ModuleLoader__.load({
               }),
             ],
           }),
+          resultOf("cli"),
         ],
       });
 
@@ -885,7 +903,7 @@ window.__ModuleLoader__.load({
                   jsx("button", {
                     style: S.primary,
                     disabled: busy === "save",
-                    onClick: save,
+                    onClick: () => save(),
                     children: busy === "save" ? "保存中…" : "保存",
                   }),
                   jsx("button", {
@@ -909,12 +927,6 @@ window.__ModuleLoader__.load({
                 ],
               }),
               note ? jsx("div", { style: { ...S.note, color: C.good }, children: note }) : null,
-              tested
-                ? jsx("div", {
-                    style: { ...S.note, color: tested.ok ? C.good : C.bad },
-                    children: (tested.ok ? "✓ " : "✗ ") + tested.provider + "：" + tested.detail,
-                  })
-                : null,
             ],
           }),
         ],
