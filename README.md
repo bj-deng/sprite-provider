@@ -39,32 +39,29 @@
 
 两处设置冲突时**以设置页存的 JSON 为准**，逐字段比较：JSON 里没提到的字段仍然沿用 patch 的值，所以老配置不会被设置页改坏。
 
-## 安装（三步，第二步最容易漏）
+## 安装（插件页里点两下）
 
-```powershell
-dsh plugin --profile desktop add file:C:\path\to\sprite-provider   # 1. 装包
-```
+1. 插件页 → **添加插件** → **安装第三方插件**，在「包名或地址」里填**本地目录路径**（也接受 npm 包名或 Git 仓库地址），点**安装** → **立即启用**。
+2. 插件页出现 `sprite-provider`、组件 `dsh-sprite-provider` 运行中，工具里就有它了。
 
-```json
-// 2. profile 的 package.json：dsh.profile.bundles 里必须有 "sprite-provider"
-"dsh": { "profile": { "bundles": [ "...", "sprite-provider" ] } }
-```
+包里带的是编译好的 `dist`：`gifenc` 已经编进入口文件，所以插件目录**不需要自己的 `node_modules`**；`sharp` 与 `@deepseek-ai/schemastery` 用 profile 里那份。整包 212 KB，装完即用，没有再要手动准备的依赖。
 
-3. **重启 Harness**。插件页出现 `sprite-provider`、组件 `dsh-sprite-provider` 显示"运行中"才算装上。
+升级时先**卸载**再装 —— 同名插件已安装时安装器只提示"请卸载后重新安装"。卸载不会动 `~/.dsh/sprite-provider.config.json`，也不会动 profile patch 里的 `dsh-sprite-provider` 条目，所以 Key 与设置都还在。
 
-> `dsh plugin add` 只把包装进 profile，**不会注册插件**；`cordis.patch.yml` 里的条目只是配置覆盖，指向一个不存在的条目时会被静默忽略 —— 表现就是"插件装好了但工具里没有它"。
+> 旧的三步做法（`dsh plugin add file:...` + 手改 `dsh.profile.bundles` + 重启）仍然有效，但只在这台机器没有插件页、或要装到别的 profile 时才用得上。`dsh plugin add` 不会注册插件，漏掉第二步的表现就是"装好了但工具里没有它"。
 
 ## 验证过什么
 
 | 检查 | 结果 |
 |---|---|
 | `npm run check:plumbing` | 67/67，离线 |
-| `npm run check:dsh` | 103/103：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘；另断言 CLI 段进 patch、`--provider` 名单与前置拒绝、每个卡的按钮在自己的卡里回报结果；`palette: 6` 的整批只剩 6 色；请求 2 列而画了 3 列时按 3 列切并把这句写进 warnings |
+| `npm run check:dsh` | 113/113：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘；另断言 CLI 段进 patch、`--provider` 名单与前置拒绝、每个卡的按钮在自己的卡里回报结果；`palette: 6` 的整批只剩 6 色；请求 2 列而画了 3 列时按 3 列切并把这句写进 warnings；打包后的入口文件不 import `gifenc`、除 `sharp`/`schemastery` 外无裸导入 |
 | `npm run check:sheet` | 104/104：合成图里埋已知空格、已知裁切、已知高度差、已知细长离群帧；两张大图各自缩放到同一个目标身高；一张画成 5 列的图必须被数成 5 列、一个孤立脏点不算一帧；两帧渐变经一套色板后只剩 ≤N 色，且透明像素一个没动 |
-| `npm run check:settings` | 61/61：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码、CLI 区块往返 |
+| `npm run check:settings` | 67/67：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码、CLI 区块往返、`palette` 默认 0 且 1 归 0、400 截到 256 |
 | `npm run check:cli` | 37/37：用 `node` 冒充解释器，断言参数是一个个数组元素（不过 shell）、退出码/超时/stderr 透传、目录 diff 与 alpha 实测、八个 provider 名与 `--provider=` 写法；本机有能 `import sprite_gen` 的 Python 时再跑一遍真实 `capabilities` |
 | 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；`palette: 24` 把 35,585 色压到 24 色且 alpha 不动；模型明明画了 5 列时按 5 列切（`regrid` 记名）；单图与图生图亦通 |
 | DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；会话里让模型自己调 `sprite_gen_cli gen --provider qwen` 出一条 1024×1024 立绘（40 秒）；设置页在 GUI 里改字段、点保存，`~/.dsh/sprite-provider.config.json` 真的写出来，Key 打码；「测试连接」「检测 CLI」的结果显示在各自卡片内 |
+| 一键安装 | 插件页卸载后，用「添加插件 → 本地目录路径」装回：进度条走完后 `~/.dsh/profiles/desktop/node_modules/sprite-provider` 里只有 `dist` + 几份文档，**没有 `node_modules`**，页面显示 `v0.7.2`、设置页照常渲染、Key 仍标着「来源：profile 配置」 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 
 ## 文档

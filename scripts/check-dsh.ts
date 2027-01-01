@@ -736,7 +736,9 @@ async function main(): Promise<number> {
     //    profile's node_modules, where `@deepseek-ai/*` does not resolve; only npm-published leaves do.
     // The rule is "npm-published leaves only", so the allowlist IS the manifest's runtime dependencies:
     // a package this plugin declares is installable into the profile; a host-only one is not.
-    const allowedBare = new Set(Object.keys(manifest.dependencies ?? {}));
+    // `gifenc` is the exception: it is a devDependency because `scripts/bundle-dsh.mjs` compiles it into
+    // the entry point, so nothing of it is resolved from a node_modules at runtime.
+    const allowedBare = new Set([...Object.keys(manifest.dependencies ?? {}), "gifenc"]);
     const offenders: string[] = [];
     for (const dir of ["core", "hosts"]) {
       for (const file of await walk(path.join(HERE, "..", "src", dir))) {
@@ -755,7 +757,8 @@ async function main(): Promise<number> {
     const manifestDeps = Object.keys((JSON.parse(await readFile(path.join(HERE, "..", "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies);
     check(
       "runtime imports: every bare import is a declared dependency",
-      [...allowedBare].every((one) => manifestDeps.includes(one)),
+      // `gifenc` is compiled into the bundle, so it is deliberately absent from `dependencies`.
+      [...allowedBare].filter((one) => one !== "gifenc").every((one) => manifestDeps.includes(one)),
       manifestDeps.join(","),
     );
 
@@ -804,6 +807,40 @@ async function main(): Promise<number> {
     await rm(workDir, { recursive: true, force: true });
     clear();
   }
+
+  // Installing used to mean "copy dist, keep node_modules/gifenc inside the package, and hope sharp
+  // still resolves from the host profile". The entry point is bundled (2026-01) so the package folder
+  // runs with no node_modules of its own; these two assertions keep it that way.
+  const bundleDir = path.resolve(HERE, "..");
+  const bundleFile = path.join(bundleDir, "dist/hosts/dsh/index.js");
+  if (await stat(bundleFile).then(() => true).catch(() => false)) {
+    const bundle = await readFile(bundleFile, "utf8");
+    check(
+      "bundle: gifenc is compiled in, not required at runtime",
+      !/from\s+["']gifenc["']|require\(["']gifenc["']\)/.test(bundle),
+    );
+    const hostImports = [...bundle.matchAll(/^import\s[^;]*?from\s+["']([^"']+)["']/gm)]
+      .map((one) => one[1])
+      .filter((one) => one && !one.startsWith("node:"));
+    check(
+      "bundle: the only non-builtin imports are the host-provided ones",
+      hostImports.every((one) => one === "sharp" || one === "@deepseek-ai/schemastery"),
+      hostImports.join(", "),
+    );
+  }
+  const bundleManifest = JSON.parse(await readFile(path.join(bundleDir, "package.json"), "utf8")) as {
+    dependencies?: Record<string, string>;
+    devDependencies?: Record<string, string>;
+    scripts?: Record<string, string>;
+  };
+  check(
+    "package: gifenc is a build-time dependency only",
+    !bundleManifest.dependencies?.["gifenc"] && !!bundleManifest.devDependencies?.["gifenc"],
+  );
+  check(
+    "package: build bundles the entry point",
+    /scripts\/bundle-dsh\.mjs/.test(bundleManifest.scripts?.["build"] ?? ""),
+  );
 
   const failed = checks.filter((one) => !one.ok);
   for (const one of checks) {

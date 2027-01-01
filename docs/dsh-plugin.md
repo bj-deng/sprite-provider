@@ -155,6 +155,15 @@ Nothing else in the host changes — which is the reason this file has no vendor
 
 ## Installing it into a profile — and the step that is easy to miss
 
+**The normal way is the plugin page:** 插件 → 添加插件 → 安装第三方插件, paste a local folder path (or an npm
+name, or a git URL), press 安装 → 立即启用. The installer copies the folder into the profile's `node_modules`
+and composes it; that is the whole procedure. It works because the shipped `dist` is self-contained: `gifenc`
+is compiled into `dist/hosts/dsh/index.js` (`scripts/bundle-dsh.mjs`), so the package needs no `node_modules`
+of its own, and `sharp` / `@deepseek-ai/schemastery` resolve from the profile root, which already has both.
+
+The rest of this section is the manual path — what the installer does, and what to do when there is no plugin
+page to click (another profile, a headless box).
+
 `dsh plugin --profile <name> add file:<path>` **only installs the package**; it forwards its arguments to
 pnpm inside the profile directory and writes nothing into the loader. A package is loaded because its name
 is in that profile's `dsh.profile.bundles` in `package.json`:
