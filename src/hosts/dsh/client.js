@@ -69,7 +69,17 @@ window.__ModuleLoader__.load({
     };
 
     const S = {
-      wrap: { display: "flex", flexDirection: "column", gap: "18px", maxWidth: "720px", color: C.fg },
+      // The panel's own edge is the divider against the plugin list, so the fields need a gutter of
+      // their own: flush against that edge they read as cut off rather than as a full-width form.
+      wrap: {
+        display: "flex",
+        flexDirection: "column",
+        gap: "18px",
+        maxWidth: "756px",
+        padding: "0 18px",
+        boxSizing: "border-box",
+        color: C.fg,
+      },
       section: { display: "flex", flexDirection: "column", gap: "10px" },
       title: { fontSize: "13px", fontWeight: 600, letterSpacing: ".02em" },
       caption: { fontSize: "12px", color: C.dim, lineHeight: 1.5 },
@@ -131,6 +141,12 @@ window.__ModuleLoader__.load({
         bottom: "0",
         zIndex: 2,
         background: "Canvas",
+        // Full bleed: the bar's background has to cover the whole width while the page scrolls under
+        // it, but its buttons line up with the fields above, which start at the page's gutter.
+        marginLeft: "-18px",
+        marginRight: "-18px",
+        paddingLeft: "18px",
+        paddingRight: "18px",
       },
       group: { display: "flex", flexDirection: "column", gap: "8px" },
       groupTitle: { fontSize: "11.5px", fontWeight: 600, letterSpacing: ".06em", color: C.dim, textTransform: "uppercase" },
@@ -935,13 +951,13 @@ window.__ModuleLoader__.load({
                 style: S.actions,
                 children: [
                   jsx("button", {
-                    style: S.primary,
+                    style: { ...S.primary, minWidth: "96px" },
                     disabled: busy === "save",
                     onClick: () => save(),
                     children: busy === "save" ? "保存中…" : "保存",
                   }),
                   jsx("button", {
-                    style: S.button,
+                    style: { ...S.button, minWidth: "96px" },
                     disabled: busy === "reload",
                     onClick: async () => {
                       setBusy("reload");
@@ -955,9 +971,8 @@ window.__ModuleLoader__.load({
                         setBusy("");
                       }
                     },
-                    children: "重新读取",
+                    children: busy === "reload" ? "读取中…" : "重新读取",
                   }),
-                  jsx("span", { style: S.caption, children: "保存后下一次调用生效" }),
                 ],
               }),
               note ? jsx("div", { style: { ...S.note, color: C.good }, children: note }) : null,
