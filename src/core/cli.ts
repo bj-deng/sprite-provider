@@ -17,7 +17,10 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
+
+import { decodePng, readMeta } from "./png.js";
 
 /** Where the CLI is, and what to tell a person about how it was found. */
 export interface CliSettings {
@@ -414,16 +417,15 @@ export interface AlphaMeasurement {
 }
 
 export async function measureAlphaPng(file: string, floor = 16): Promise<AlphaMeasurement> {
-  const sharp = (await import("sharp")).default;
-  const image = sharp(file);
-  const meta = await image.metadata();
-  const width = meta.width ?? 0;
-  const height = meta.height ?? 0;
-  if (meta.hasAlpha !== true) {
+  const bytes = new Uint8Array(await readFile(file));
+  const meta = readMeta(bytes);
+  const width = meta.width;
+  const height = meta.height;
+  if (!meta.hasAlpha) {
     return { hasAlpha: false, fullyTransparent: 0, nearTransparent: 0, opaque: 1, width, height };
   }
-  const { data, info } = await image.ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  if (info.channels !== 4) return { hasAlpha: false, fullyTransparent: 0, nearTransparent: 0, opaque: 1, width, height };
+  const image = decodePng(bytes);
+  const data = image.data;
   let fully = 0;
   let near = 0;
   let opaque = 0;
@@ -433,14 +435,14 @@ export async function measureAlphaPng(file: string, floor = 16): Promise<AlphaMe
     else if (alpha <= floor) near += 1;
     if (alpha === 255) opaque += 1;
   }
-  const pixels = info.width * info.height || 1;
+  const pixels = image.width * image.height || 1;
   return {
     hasAlpha: true,
     fullyTransparent: fully / pixels,
     nearTransparent: near / pixels,
     opaque: opaque / pixels,
-    width: info.width,
-    height: info.height,
+    width: image.width,
+    height: image.height,
   };
 }
 

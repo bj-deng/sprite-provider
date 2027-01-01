@@ -30,14 +30,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import sharp from "sharp";
-
 import { resolve } from "./registry.js";
+import { decodePng as decodeRgba, encodePng as encodeRgba } from "./png.js";
 
 import { ACTION_POSES, posesFor, type ActionName } from "./poses.js";
 
 // The pose scripts moved to their own module so that the settings page can validate an action name
-// without dragging in `sharp` (which `sheet.ts` needs). Kept exported from here for callers.
+// without pulling in the image pipeline. Kept exported from here for callers.
 export { ACTION_POSES, posesFor } from "./poses.js";
 export type { ActionName } from "./poses.js";
 
@@ -125,19 +124,15 @@ function clamp(value: number, low: number, high: number): number {
 }
 
 export async function decodePng(bytes: Buffer): Promise<Decoded> {
-  const { data, info } = await sharp(bytes).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
-  if (info.channels !== 4) {
-    throw new Error(`sheet: expected 4 channels after ensureAlpha, got ${info.channels}`);
+  const image = decodeRgba(new Uint8Array(bytes));
+  if (image.data.length !== image.width * image.height * 4) {
+    throw new Error(`sheet: decoded ${image.width}x${image.height} into ${image.data.length} bytes, expected RGBA`);
   }
-  return { data: new Uint8Array(data), width: info.width, height: info.height };
+  return { data: image.data, width: image.width, height: image.height };
 }
 
 export async function encodePng(image: Decoded): Promise<Buffer> {
-  return sharp(Buffer.from(image.data), {
-    raw: { width: image.width, height: image.height, channels: 4 },
-  })
-    .png({ compressionLevel: 9 })
-    .toBuffer();
+  return encodeRgba(image);
 }
 
 /**

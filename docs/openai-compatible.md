@@ -53,10 +53,10 @@ a compatible server may or may not do are **declarations the host makes**, never
 
 Three behaviours worth knowing:
 
-- **Transparency is measured.** After the answer is written, `sharp` reads the alpha channel and counts the
-  fully transparent pixels. No alpha channel → `transparent: false` plus a warning naming the variable that
-  fixes it; an alpha channel no pixel uses → the same, because a fourth channel is not a transparent
-  background. This is the lesson the live Qwen run paid for (2027-01-01), reused here.
+- **Transparency is measured.** After the answer is written, the plugin's own PNG decoder (`src/core/png.ts`)
+  reads the alpha channel and counts the fully transparent pixels. No alpha channel → `transparent: false` plus a
+  warning naming the variable that fixes it; an alpha channel no pixel uses → the same, because a fourth channel
+  is not a transparent background. This is the lesson the live Qwen run paid for (2027-01-01), reused here.
 - **The transparent-background sentence is shared.** A prompt that names no transparency gets one
   documented sentence (`openai-shaped.ts` `TRANSPARENT_SENTENCE`), reported in `warnings`.
 - **`negative_prompt` is a warning, not a feature.** `negativePrompt` is sent as `negative_prompt` with a

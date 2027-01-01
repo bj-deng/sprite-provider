@@ -1,6 +1,7 @@
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 
-import sharp from "sharp";
+import { decodePng, readMeta } from "../png.js";
 
 import {
   loadOpenAICompatibleConfig,
@@ -56,19 +57,17 @@ export const SERVER_DEFAULT_MODEL = "(server default)";
 /**
  * What the bytes on disk actually hold, read rather than assumed.
  *
- * `force`/`background` switches are requests; this is the measurement. `sharp` reads the alpha channel
- * and counts the fully transparent pixels, because a PNG can carry a fourth channel that no pixel uses —
- * exactly what the live Qwen endpoint answered when its prompt named no transparency.
+ * `force`/`background` switches are requests; this is the measurement. A PNG can carry a fourth
+ * channel that no pixel uses — exactly what the live Qwen endpoint answered when its prompt named no
+ * transparency — so the count is what decides, not the colour type.
  */
 async function measureAlpha(file: string): Promise<{ hasAlpha: boolean; alphaZeroRatio: number }> {
-  const image = sharp(file);
-  const meta = await image.metadata();
-  if (meta.hasAlpha !== true) return { hasAlpha: false, alphaZeroRatio: 0 };
-  const { data, info } = await image.raw().toBuffer({ resolveWithObject: true });
-  if (info.channels !== 4) return { hasAlpha: false, alphaZeroRatio: 0 };
+  const bytes = new Uint8Array(await readFile(file));
+  if (!readMeta(bytes).hasAlpha) return { hasAlpha: false, alphaZeroRatio: 0 };
+  const image = decodePng(bytes);
   let transparent = 0;
-  for (let i = 3; i < data.length; i += 4) if (data[i] === 0) transparent += 1;
-  const pixels = info.width * info.height;
+  for (let i = 3; i < image.data.length; i += 4) if (image.data[i] === 0) transparent += 1;
+  const pixels = image.width * image.height;
   return { hasAlpha: true, alphaZeroRatio: pixels === 0 ? 0 : transparent / pixels };
 }
 

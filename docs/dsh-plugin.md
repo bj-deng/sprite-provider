@@ -11,9 +11,12 @@ imports a provider transport — so a new provider reaches DSH without touching 
 |---|---|
 | `name` | `dsh-sprite-provider` |
 | `inject` | `["tools"]` — `ctx.tools` must exist before a tool can be registered |
-| `Config` | a `@deepseek-ai/schemastery` schema, filling every default below |
-| `apply(ctx, config)` | registers the providers, then the three tools through `ctx.effect(() => ctx.tools.register(...))` |
-| default | the same four as an object, for a host that does not load named exports |
+| `withDefaults(input)` | fills and normalises every default below in one place (`CONFIG_DEFAULTS`), dropping unknown provider names |
+| `apply(ctx, config)` | registers the providers, then the tools through `ctx.effect(() => ctx.tools.register(...))` |
+| default | the same as an object, for a host that does not load named exports |
+
+There is no `Config` export: `@deepseek-ai/schemastery` is not in the profile either, so the plugin carries
+its own defaults (`CONFIG_DEFAULTS` / `withDefaults` in `src/hosts/dsh/index.ts`) instead of a schema object.
 
 Real signatures used here (`@deepseek-ai/dsh-tools@0.4.0-rc.2`, `@deepseek-ai/cordis@4.3.0`):
 `ctx.tools.register(defineTool({ name, description, parameters, output, execute }))` returning a disposer.
@@ -56,7 +59,8 @@ Rules the config keeps:
   exactly the behaviour before this file.
 - **Registering is free.** No key is read at load time; a key is read when a call is made, so a plugin that
   registers three providers and only uses one never fails on the other two.
-- **`providers` is a real choice**: an empty or unknown list is refused at load, not silently widened.
+- **`providers` is a real choice**: names are filtered to the known ones, and a list that filters down to
+  nothing means "enable everything" rather than "enable none".
 
 ## The settings page (and why a bundle needs one written by hand)
 
@@ -167,14 +171,17 @@ Nothing else in the host changes — which is the reason this file has no vendor
 name, or a git URL), press 安装 → 立即启用. The installer copies the folder into the profile's `node_modules`
 and composes it; that is the whole procedure.
 
-One caveat decides whether it survives a restart. A **local folder** is linked, not copied: the profile's
-`package.json` records `link:<path>`, and Node resolves a symlink to its real path — which sits outside the
-profile, where `@deepseek-ai/*` and `sharp` do not resolve. The install looks healthy until the app restarts,
-then the component reads 未运行 and the settings page is blank. So a linked install needs the package to carry
-its own `node_modules` with `sharp` (plus its `@img` binary) and `@deepseek-ai/schemastery`. What the bundle
-buys is everything else: `gifenc` and the rest of the pure-JS leaves are compiled into `dist/hosts/dsh/index.js`
-by `scripts/bundle-dsh.mjs`, so those never need to be resolved at runtime. An npm or git install installs the
-declared dependencies and has neither problem.
+The package has **no runtime dependencies**, so this step is only a file copy plus one entry in the lockfile:
+`Packages: +1`, `Done in 1.6s` on the app's own pnpm. Everything the host can resolve nothing of — the PNG
+codec, the GIF writer, the config defaults — is compiled into `dist/hosts/dsh/index.js` by
+`scripts/bundle-dsh.mjs`, and `dist` imports nothing outside `node:`.
+
+That also settles the old caveat: a **local folder** is linked, not copied (`link:<path>`), and Node resolves
+the symlink to a path outside the profile. Until 0.8.0 the package therefore had to carry its own
+`node_modules` (`sharp` + its `@img` binary, `@deepseek-ai/schemastery`), or the component read 未运行 and
+the settings page went blank after a restart. With zero dependencies there is nothing left to resolve, so a
+linked install survives restarts as it is, and the 30 MB of native binaries and the ~24 s install are gone.
+An npm or git install behaves the same way.
 
 The rest of this section is the manual path — what the installer does, and what to do when there is no plugin
 page to click (another profile, a headless box).

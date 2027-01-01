@@ -32,8 +32,8 @@ const assertStillHostShaped: (ours: ToolDefinition) => HostToolDefinition = (our
 void assertStillHostShaped;
 
 import dshSpriteProvider, {
-  Config,
   apply,
+  withDefaults,
   name as pluginName,
   registerProviders,
   type Config as PluginConfig,
@@ -215,9 +215,9 @@ function readBody(req: IncomingMessage): Promise<Buffer> {
   });
 }
 
-/** A config as a loader hands it in: a partial map, filled by the schema's defaults. */
+/** A config as a loader hands it in: a partial map, filled by the plugin's own defaults. */
 function config(partial: Record<string, unknown>): PluginConfig {
-  return Config(partial as never) as PluginConfig;
+  return withDefaults(partial as Partial<PluginConfig>);
 }
 
 const checks: Array<{ name: string; ok: boolean; detail?: string }> = [];
@@ -254,7 +254,10 @@ async function main(): Promise<number> {
     check("plugin name", pluginName === "dsh-sprite-provider", pluginName);
     check("default export carries the same name", dshSpriteProvider.name === pluginName, dshSpriteProvider.name);
     check("default export injects tools", JSON.stringify(dshSpriteProvider.inject) === '["tools"]');
-    check("default export is the same apply", dshSpriteProvider.apply === apply && dshSpriteProvider.Config === Config);
+    check(
+      "default export is the same apply, and carries no config schema",
+      dshSpriteProvider.apply === apply && !("Config" in dshSpriteProvider),
+    );
 
     // 1. The config schema fills the defaults a loader would not spell out, and rejects a bad provider.
     const settings = config({
@@ -827,7 +830,9 @@ async function main(): Promise<number> {
 
   // Installing used to mean "copy dist, keep node_modules/gifenc inside the package, and hope sharp
   // still resolves from the host profile". The entry point is bundled (2026-01) so the package folder
-  // runs with no node_modules of its own; these two assertions keep it that way.
+  // runs with no node_modules of its own; these assertions keep it that way, and go one step further:
+  // the image codec is ours now, so the bundle imports nothing but the config schema, and installing
+  // it costs pnpm a single package instead of a 30 MB native tree.
   const bundleDir = path.resolve(HERE, "..");
   const bundleFile = path.join(bundleDir, "dist/hosts/dsh/index.js");
   if (await stat(bundleFile).then(() => true).catch(() => false)) {
@@ -840,8 +845,8 @@ async function main(): Promise<number> {
       .map((one) => one[1])
       .filter((one) => one && !one.startsWith("node:"));
     check(
-      "bundle: the only non-builtin imports are the host-provided ones",
-      hostImports.every((one) => one === "sharp" || one === "@deepseek-ai/schemastery"),
+      "bundle: the only non-builtin import is the config schema",
+      hostImports.every((one) => one === "@deepseek-ai/schemastery"),
       hostImports.join(", "),
     );
   }

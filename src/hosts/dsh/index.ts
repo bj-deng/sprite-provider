@@ -27,10 +27,8 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import Schema from "@deepseek-ai/schemastery";
-
-import { ProviderError } from "../../core/errors.js";
 import { loadOpenAICompatibleConfig, loadQwenConfig } from "../../core/config.js";
+import { ProviderError } from "../../core/errors.js";
 import { probeModels } from "../../core/probe.js";
 import { lookup } from "../../core/userenv.js";
 import { bootstrap } from "../../core/index.js";
@@ -111,40 +109,35 @@ export interface Config {
   timeoutMs: number;
 }
 
-export const Config: Schema<Config> = Schema.object({
-  providers: Schema.array(Schema.union([...PROVIDER_NAMES]))
-    .default([...PROVIDER_NAMES])
-    .description("Providers to register: qwen, doubao, openai-compatible."),
-  dashscopeApiKey: Schema.string()
-    .role("secret")
-    .default("")
-    .description("DashScope API key for qwen. Empty reads DASHSCOPE_API_KEY from the environment."),
-  qwenBaseUrl: Schema.string()
-    .default("")
-    .description("Qwen endpoint root. Empty keeps the provider's default (Beijing compatible mode)."),
-  qwenModel: Schema.string()
-    .default("")
-    .description("Qwen image model. Empty keeps the provider's default (qwen-image-3.5)."),
-  doubaoApiKey: Schema.string()
-    .role("secret")
-    .default("")
-    .description("Volcengine Ark API key for doubao. Empty reads ARK_API_KEY."),
-  openaiCompatibleBaseUrl: Schema.string()
-    .default("")
-    .description("Root of an OpenAI-compatible endpoint, e.g. http://127.0.0.1:7861/v1."),
-  openaiCompatibleApiKey: Schema.string()
-    .role("secret")
-    .default("")
-    .description("Key for the OpenAI-compatible endpoint. Empty reads OPENAI_COMPAT_API_KEY."),
-  openaiCompatibleModel: Schema.string()
-    .default("")
-    .description("Model for the OpenAI-compatible endpoint. Empty lets the server choose."),
-  outputDir: Schema.string().default("").description("Where generated images are written."),
-  timeoutMs: Schema.number()
-    .min(0)
-    .default(0)
-    .description("Per-request timeout in milliseconds; 0 keeps the provider default."),
-});
+/**
+ * Every field's default, in one place.
+ *
+ * A loader hands a plugin whatever the profile's YAML lists, which may be nothing at all, so the
+ * defaults have to live in the plugin rather than in a schema object the host applies. That is also
+ * why there is no `Config` export: a schema would be the package's one runtime dependency, and the
+ * whole point of this version is that installing it needs no dependency resolution at all.
+ */
+export const CONFIG_DEFAULTS: Config = {
+  providers: [...PROVIDER_NAMES],
+  dashscopeApiKey: "",
+  qwenBaseUrl: "",
+  qwenModel: "",
+  doubaoApiKey: "",
+  openaiCompatibleBaseUrl: "",
+  openaiCompatibleApiKey: "",
+  openaiCompatibleModel: "",
+  outputDir: "",
+  timeoutMs: 0,
+};
+
+/** The config as this plugin will use it: defaults first, then whatever the loader said. */
+export function withDefaults(input: Partial<Config> | undefined): Config {
+  const merged: Config = { ...CONFIG_DEFAULTS, ...(input ?? {}) };
+  const named = PROVIDER_NAMES.filter((one) => merged.providers.includes(one));
+  // An unknown name in the profile would register nothing; an empty list would be read as "none".
+  merged.providers = named.length > 0 ? named : [...PROVIDER_NAMES];
+  return merged;
+}
 
 /** This file's own directory. The CLI's search starts here, so a packaged plugin finds its own checkout. */
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -579,7 +572,8 @@ function installSettingsRoutes(
   if (stop) ctx.effect(() => stop);
 }
 
-export function apply(ctx: Context, config: Config): void {
+export function apply(ctx: Context, input: Partial<Config> | undefined): void {
+  const config = withDefaults(input);
   // Seed synchronously from the loader config, then let `~/.dsh/sprite-provider.config.json` win:
   // the settings page writes that file, and every call re-reads it, so a save needs no restart.
   let raw: unknown = {};
@@ -1273,10 +1267,12 @@ export function apply(ctx: Context, config: Config): void {
   );
 }
 
-/** `ctx.plugin(dshSpriteProvider)` — the same plugin as an object, for a host that does not load named exports. */
-export default { name, inject, Config, apply } satisfies {
+/**
+ * `ctx.plugin(dshSpriteProvider)` — the same plugin as an object, for a host that does not load named
+ * exports. No `Config` key on purpose: see `CONFIG_DEFAULTS`.
+ */
+export default { name, inject, apply } satisfies {
   name: string;
   inject: string[];
-  Config: Schema<Config>;
-  apply: (ctx: Context, config: Config) => void;
+  apply: (ctx: Context, config: Partial<Config> | undefined) => void;
 };

@@ -250,17 +250,15 @@ async function main(): Promise<number> {
   );
   check("cli: a save merges the block without dropping the rest", (await saveSettings({ cli: { python: "py" } }), (await loadSettings()).cli.python === "py"), (await loadSettings()).cli.python);
 
-  // --- the settings path must not drag the native image library in ---------------------------------
-  // `sharp` is the one dependency that can be missing or broken on a machine where the rest works; a
-  // settings page that cannot load because of it would be a page nobody can use to fix anything.
+  // --- the settings path must not drag the image pipeline in --------------------------------------
+  // A settings page that cannot load is a page nobody can use to fix anything, so it reads the files
+  // and nothing else: measurement of a generated PNG is the only reason the CLI module touches pixels,
+  // and the codec it uses is our own — there is no native module left to be missing on that path.
   const settingsSource = await readFile(new URL("../src/core/settings.ts", import.meta.url), "utf8");
   check("settings: no native image library on the settings path", !/from "sharp"|require\("sharp"\)/.test(settingsSource));
   check("settings: pose scripts come from poses.ts", /from "\.\/poses\.js"/.test(settingsSource));
   const cliSource = await readFile(new URL("../src/core/cli.ts", import.meta.url), "utf8");
-  check(
-    "settings: the CLI module reaches sharp only on demand",
-    !/^import .*from "sharp";$/m.test(cliSource) && /await import\("sharp"\)/.test(cliSource),
-  );
+  check("settings: the CLI module needs no native image library", !/\bsharp\b/.test(cliSource));
 
   await rm(dir, { recursive: true, force: true });
 
