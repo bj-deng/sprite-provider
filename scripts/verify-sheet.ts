@@ -6,6 +6,7 @@
  * baseline drift before and after, the veil it had to floor, the worst pair of frames by overlap.
  *
  * `DASHSCOPE_API_KEY=sk-... npm run verify:sheet -- --frames 8 --frameSize 128`
+ * `... -- --directions 4 --name knight-4way` draws a four-way set (one billed call per facing).
  */
 import path from "node:path";
 
@@ -40,6 +41,8 @@ async function main(): Promise<number> {
     ...(arg("action", "") === "" ? {} : { action: arg("action", "walk") as never }),
     ...(argv.includes("--anchor") ? { anchor: true } : {}),
     ...(arg("normalize", "height") === "none" ? { normalize: "none" as const } : {}),
+    ...(arg("directions", "") === "" ? {} : { directions: arg("directions", "4").split(",").map((one) => one.trim()) }),
+    ...(argv.includes("--no-engine") ? { engineJson: false } : {}),
   });
 
   const m = result.measurements;
@@ -60,6 +63,16 @@ async function main(): Promise<number> {
   console.log(`atlas: ${result.atlas}`);
   console.log(`atlas json: ${result.atlasJson}`);
   if (result.contact !== null) console.log(`contact: ${result.contact}`);
+  console.log(`calls billed: ${m.calls}`);
+  for (const one of result.directions) {
+    console.log(
+      `direction ${one.direction}${one.mirrored ? " (mirrored)" : ""}: ${one.frames.length} frames, ` +
+        `closure ${(one.loop.closure * 100).toFixed(0)}%, steps ${one.loop.minStep}-${one.loop.maxStep}` +
+        (one.gif === null ? "" : `, gif ${one.gif}`),
+    );
+  }
+  if (result.report !== null) console.log(`report: ${result.report}`);
+  if (result.engineJson !== null) console.log(`engine json: ${result.engineJson}`);
   console.log(`frames: ${result.frames.length}`);
   for (const warning of result.warnings) console.log(`warning: ${warning}`);
   return 0;

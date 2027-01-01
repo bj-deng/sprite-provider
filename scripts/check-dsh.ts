@@ -365,7 +365,12 @@ async function main(): Promise<number> {
       `${(sheetValue.veilFraction * 100).toFixed(1)}%`);
     check("sheet: the frames land on one ground line", sheetValue.baselineSpread === 0, String(sheetValue.baselineSpread));
     check("sheet: a sheet folder is written, frames included",
-      sheetValue.files.length === 13, `${sheetValue.files.length} files`);
+      sheetValue.files.length === 16, `${sheetValue.files.length} files`);
+    check("sheet: the folder holds a preview and a report, not just PNGs",
+      sheetValue.files.some((file) => file.endsWith("-anim.gif")) &&
+        sheetValue.files.some((file) => file.endsWith("-report.md")) &&
+        sheetValue.files.some((file) => file.endsWith("-phaser.json")),
+      sheetValue.files.map((file) => path.extname(file)).join(","));
     check("sheet: the atlas JSON sits beside the atlas",
       sheetValue.atlasJson.endsWith("-atlas.json") &&
         sheetValue.atlasJson.replace(/-atlas\.json$/, "-atlas.png") === sheetValue.atlas);
@@ -403,6 +408,70 @@ async function main(): Promise<number> {
     check("sheet render: names the grid and the frames", /9 frames cut from a 3x3 sheet/.test(sheetText), sheetText);
     check("sheet render: says the frames with art", sheetText.includes("frames with art: 9/9"), sheetText);
     check("sheet render: states the ground line it achieved", sheetText.includes("ground line: 31"), sheetText);
+
+    // 4c. A four-way set: one drawing call per facing, right mirrored, everything in one atlas.
+    const before4 = calls;
+    const setValue = (await sheetTool.execute(
+      {
+        prompt: "一个骑士的行走循环",
+        provider: "openai-compatible",
+        frames: 9,
+        cols: 3,
+        rows: 3,
+        frameSize: 32,
+        size: "96x96",
+        action: "walk",
+        directions: ["down", "left", "right", "up"],
+        name: "knight-4way",
+      },
+      exec,
+    )) as {
+      directions: Array<{ direction: string; label: string; mirrored: boolean; frames: string[]; gif: string; closure: number }>;
+      gifs: string[];
+      report: string;
+      engineJson: string;
+      calls: number;
+      atlas: string;
+      files: string[];
+      warnings: string[];
+    };
+    check("4-way: every facing is in the result, in the canonical order",
+      setValue.directions.map((one) => one.direction).join(",") === "down,left,right,up",
+      setValue.directions.map((one) => one.direction).join(","));
+    check("4-way: right is a mirror, not a fourth drawing",
+      setValue.directions.find((one) => one.direction === "right")?.mirrored === true,
+      JSON.stringify(setValue.directions.map((one) => [one.direction, one.mirrored])));
+    check("4-way: four facings cost three calls", setValue.calls === 3 && calls - before4 === 3,
+      `${setValue.calls} reported, ${calls - before4} requests`);
+    check("4-way: each facing has its own frames", setValue.directions.every((one) => one.frames.length === 9),
+      setValue.directions.map((one) => one.frames.length).join(","));
+    const setAtlas = await sharp(setValue.atlas).metadata();
+    check("4-way: the atlas stacks one row per facing", setAtlas.width === 32 * 9 && setAtlas.height === 32 * 4,
+      `${setAtlas.width}x${setAtlas.height}`);
+    check("4-way: one animated preview per facing", setValue.gifs.length === 4, String(setValue.gifs.length));
+    const gifBytes = await readFile(setValue.gifs[0] ?? "");
+    check("4-way: the preview really is a GIF", gifBytes.subarray(0, 6).toString("latin1") === "GIF89a",
+      `${gifBytes.length} bytes, head ${gifBytes.subarray(0, 6).toString("latin1")}`);
+    const setReport = await readFile(setValue.report, "utf8");
+    check("4-way: the report names every facing and says which one was mirrored",
+      ["## 方向 down", "## 方向 left", "## 方向 right", "## 方向 up"].every((line) => setReport.includes(line)) &&
+        /由另一方向水平镜像得到/.test(setReport),
+      setReport.split("\n").length + " lines");
+    const engine = JSON.parse(await readFile(setValue.engineJson, "utf8")) as {
+      frames: Record<string, { frame: { x: number; y: number; w: number; h: number } }>;
+      meta: { frameTags: Array<{ name: string; from: number; to: number }>; size: { w: number; h: number } };
+    };
+    check("4-way: the engine table carries one animation per facing",
+      engine.meta.frameTags.map((one) => one.name).join(",") === "walk_down,walk_left,walk_right,walk_up",
+      engine.meta.frameTags.map((one) => one.name).join(","));
+    check("4-way: the engine table's rects are the packed ones",
+      Object.keys(engine.frames).length === 36 &&
+        engine.frames["walk_right_01"]?.frame.y === 32 * 2 &&
+        engine.frames["walk_right_01"]?.frame.x === 0,
+      JSON.stringify(engine.frames["walk_right_01"]?.frame));
+    check("4-way: every file it reports exists",
+      (await Promise.all(setValue.files.map((file) => readFile(file).then(() => true).catch(() => false)))).every(Boolean),
+      `${setValue.files.length} files`);
 
     // 5. The capability list is what the registry says, not a second table.
     const listTool = byName.get("list_image_providers");
@@ -471,6 +540,7 @@ async function main(): Promise<number> {
       exports?: Record<string, string>;
       files?: string[];
       dsh?: { bundle?: { patch?: string } };
+      dependencies?: Record<string, string>;
     };
     const patchText = await readFile(path.join(HERE, "..", "cordis.patch.yml"), "utf8");
     check("package: main is the built plugin", manifest.main === "./dist/hosts/dsh/index.js", manifest.main);
@@ -485,7 +555,9 @@ async function main(): Promise<number> {
 
     // 8. Nothing this package ships imports a host package at runtime. A plugin is mounted out of the
     //    profile's node_modules, where `@deepseek-ai/*` does not resolve; only npm-published leaves do.
-    const allowedBare = new Set(["@deepseek-ai/schemastery", "sharp"]);
+    // The rule is "npm-published leaves only", so the allowlist IS the manifest's runtime dependencies:
+    // a package this plugin declares is installable into the profile; a host-only one is not.
+    const allowedBare = new Set(Object.keys(manifest.dependencies ?? {}));
     const offenders: string[] = [];
     for (const dir of ["core", "hosts"]) {
       for (const file of await walk(path.join(HERE, "..", "src", dir))) {

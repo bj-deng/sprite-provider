@@ -15,6 +15,10 @@ import path from "node:path";
 
 import sharp from "sharp";
 
+import { buildEngineAtlas, engineRowsFor } from "../src/core/engine.js";
+import { encodeGif, gifDelayMs } from "../src/core/gif.js";
+import { buildSheetReport } from "../src/core/report.js";
+import { ALL_DIRECTIONS, parseDirections, planDirectionWork } from "../src/core/directions.js";
 import {
   alphaIoU,
   ACTION_POSES,
@@ -25,8 +29,12 @@ import {
   decodePng,
   encodePng,
   frameConsistency,
+  flipHorizontal,
   frameSpreadFacts,
   gridFor,
+  inkMetrics,
+  loopFacts,
+  packAtlasRows,
   measureAlpha,
   packAtlas,
   planSheetSize,
@@ -303,6 +311,184 @@ async function main(): Promise<number> {
     check("png: encode/decode keeps the pixels exactly", same);
     const meta = await sharp(png).metadata();
     check("png: the cleaned file really carries alpha", meta.hasAlpha === true);
+
+    // --- facings ---------------------------------------------------------------------------
+    check("directions: the four-name set is accepted as one word", parseDirections("4").join(",") === "down,left,right,up",
+      parseDirections("4").join(","));
+    check("directions: a list keeps the canonical order whatever order it was given",
+      parseDirections(["up", "left"]).join(",") === "left,up", parseDirections(["up", "left"]).join(","));
+    check("directions: duplicates collapse", parseDirections(["down", "down"]).join(",") === "down");
+    check("directions: nothing asked is no facing at all", parseDirections(undefined).length === 0);
+    let badDirection = false;
+    try {
+      parseDirections(["south"]);
+    } catch (err) {
+      badDirection = /not a facing/.test((err as Error).message);
+    }
+    check("directions: an unknown facing is refused, not silently dropped", badDirection);
+    const work4 = planDirectionWork(ALL_DIRECTIONS);
+    check("directions: right is mirrored from left by default",
+      work4.draw.join(",") === "down,left,up" && work4.mirror.length === 1 && work4.mirror[0]?.to === "right",
+      `${work4.draw.join(",")} | mirror ${work4.mirror.map((one) => `${one.from}->${one.to}`).join(",")}`);
+    const workNoMirror = planDirectionWork(ALL_DIRECTIONS, { mirrorRight: false });
+    check("directions: mirrorRight false draws all four", workNoMirror.draw.length === 4 && workNoMirror.mirror.length === 0);
+    const workLeftOnly = planDirectionWork(["left"]);
+    check("directions: a lone left has nothing to mirror onto", workLeftOnly.draw.join(",") === "left" && workLeftOnly.mirror.length === 0);
+    const facedPrompt = buildSheetPrompt("一个骑士", g9, undefined, "角色面朝画面左方");
+    check("prompt: a facing is stated as a constraint on every cell",
+      /7\. 视角：角色面朝画面左方/.test(facedPrompt) && /不得转身/.test(facedPrompt), facedPrompt.split("\n").length + " lines");
+    check("prompt: without a facing nothing is added", !buildSheetPrompt("一个骑士", g9).includes("视角："), "no facing");
+
+    // --- mirror ------------------------------------------------------------------------
+    const asymmetric: Decoded = { data: new Uint8Array(8 * 8 * 4), width: 8, height: 8 };
+    for (let y = 0; y < 3; y++) {
+      for (let x = 0; x < 2; x++) {
+        const i = (y * 8 + x) * 4;
+        asymmetric.data[i] = 10;
+        asymmetric.data[i + 3] = 255;
+      }
+    }
+    const flipped = flipHorizontal(asymmetric);
+    const alphaAt = (image: Decoded, x: number, y: number): number => image.data[(y * image.width + x) * 4 + 3] ?? 0;
+    check("mirror: a left-hand mark moves to the right edge",
+      alphaAt(asymmetric, 0, 0) === 255 && alphaAt(flipped, 0, 0) === 0 && alphaAt(flipped, 7, 0) === 255,
+      `left ${alphaAt(asymmetric, 0, 0)} -> ${alphaAt(flipped, 7, 0)}`);
+    check("mirror: flipping twice is the original", JSON.stringify([...flipHorizontal(flipped).data]) === JSON.stringify([...asymmetric.data]));
+
+    // --- stacked atlas -----------------------------------------------------------------
+    const tile = (shade: number): Decoded => {
+      const image: Decoded = { data: new Uint8Array(4 * 4 * 4), width: 4, height: 4 };
+      for (let p = 0; p < 16; p++) {
+        image.data[p * 4] = shade;
+        image.data[p * 4 + 3] = 255;
+      }
+      return image;
+    };
+    const asFrame = (shade: number, index: number) => ({
+      index,
+      image: tile(shade),
+      box: { x: 0, y: 0, width: 4, height: 4 },
+      bottom: 3,
+      anchor: 1.5,
+      scaled: false,
+    });
+    const stacked = packAtlasRows(
+      [
+        { name: "down", frames: [asFrame(10, 1), asFrame(20, 2)] },
+        { name: "left", frames: [asFrame(30, 1)] },
+      ],
+      4,
+    );
+    check("stacked atlas: a direction per row, a frame per column",
+      stacked.image.width === 8 && stacked.image.height === 8 && stacked.rows.length === 2, `${stacked.image.width}x${stacked.image.height}`);
+    const redAt = (x: number, y: number): number => stacked.image.data[(y * 8 + x) * 4] ?? -1;
+    check("stacked atlas: the frames land in their own bands",
+      redAt(0, 0) === 10 && redAt(4, 0) === 20 && redAt(0, 4) === 30 && redAt(4, 4) === 0,
+      `${redAt(0, 0)},${redAt(4, 0)},${redAt(0, 4)},${redAt(4, 4)}`);
+    check("stacked atlas: a short row is padded, not shifted",
+      (stacked.image.data[(4 * 8 + 4) * 4 + 3] ?? 0) === 0, "padded cell is empty");
+
+    // --- ink metrics --------------------------------------------------------------------
+    const metrics = inkMetrics(tile(200));
+    check("metrics: a full tile is the whole canvas", metrics.height === 4 && metrics.width === 4 && metrics.coverage === 1,
+      JSON.stringify(metrics));
+    check("metrics: an empty canvas reports nothing rather than a zero-size frame",
+      inkMetrics({ data: new Uint8Array(16), width: 2, height: 2 })?.bottom === -1);
+
+    // --- loops ---------------------------------------------------------------------------
+    const loopSame = loopFacts([tile(9), tile(9), tile(9)]);
+    check("loop: a cycle of one drawing closes perfectly", loopSame.closure === 1 && loopSame.steps.every((step) => step === 1),
+      `${loopSame.closure} ${loopSame.steps.join(",")}`);
+    check("loop: identical neighbours are reported as a freeze",
+      loopSame.repeats.length === 2, JSON.stringify(loopSame.repeats));
+    const blank: Decoded = { data: new Uint8Array(4 * 4 * 4), width: 4, height: 4 };
+    const loopBroken = loopFacts([tile(9), blank]);
+    check("loop: a frame that shares nothing is a broken seam", loopBroken.closure === 0, `${loopBroken.closure}`);
+    check("gif: the playback delay comes from the rate and is never a strobe",
+      gifDelayMs(12) === 83 && gifDelayMs(0) === 83 && gifDelayMs(1000) === 20, `${gifDelayMs(12)} ${gifDelayMs(1000)}`);
+
+    // --- gif ------------------------------------------------------------------------------
+    const twoFrames = [tile(40), tile(80)];
+    const gif = encodeGif(twoFrames, { delayMs: 100 });
+    check("gif: real GIF89a bytes", gif.subarray(0, 6).toString("latin1") === "GIF89a", gif.subarray(0, 6).toString("latin1"));
+    check("gif: it ends with the trailer byte", gif[gif.length - 1] === 0x3b, String(gif[gif.length - 1]));
+    let gifMismatch = false;
+    try {
+      encodeGif([tile(9), { data: new Uint8Array(2 * 2 * 4), width: 2, height: 2 }]);
+    } catch {
+      gifMismatch = true;
+    }
+    check("gif: frames of different sizes are refused, not padded silently", gifMismatch);
+
+    // --- engine table ---------------------------------------------------------------------
+    const engine = buildEngineAtlas({
+      image: "x-atlas.png",
+      width: 16,
+      height: 8,
+      frameSize: 4,
+      rows: engineRowsFor("walk", [
+        { name: "down", y: 0, frames: 2 },
+        { name: "left", y: 4, frames: 2 },
+      ]),
+      app: "sprite-provider",
+      version: "test",
+    });
+    check("engine: one tag per direction, in atlas order",
+      engine.meta.frameTags.map((one) => one.name).join(",") === "walk_down,walk_left",
+      engine.meta.frameTags.map((one) => one.name).join(","));
+    check("engine: the tags index the frames they name",
+      engine.meta.frameTags[1]?.from === 2 && engine.meta.frameTags[1]?.to === 3, JSON.stringify(engine.meta.frameTags));
+    check("engine: a rect is where the frame really sits",
+      engine.frames["walk_left_02"]?.frame.x === 4 && engine.frames["walk_left_02"]?.frame.y === 4,
+      JSON.stringify(engine.frames["walk_left_02"]?.frame));
+    check("engine: every frame is anchored at its feet", engine.frames["walk_down_01"]?.pivot.y === 1);
+
+    // --- report ---------------------------------------------------------------------------
+    const report = buildSheetReport({
+      name: "knight-4way",
+      provider: "qwen",
+      model: "qwen-image-3.5",
+      action: "walk",
+      frameSize: 32,
+      alphaFloor: 16,
+      align: "bottom-centroid",
+      normalize: "height",
+      calls: 3,
+      warnings: ["整批的一句话"],
+      files: ["a-atlas.png"],
+      directions: [
+        {
+          direction: "down",
+          label: "朝下（面向镜头）",
+          mirrored: false,
+          source: "raw.png",
+          grid: { cols: 3, rows: 3, frames: 9 },
+          frames: [{ index: 1, metrics: { height: 20, width: 12, bottom: 31, foot: 16.5, coverage: 0.21 } }],
+          spreads: { baseline: 0, height: 2, width: 1 },
+          consistency: { min: 0.41, mean: 0.62, worst: [1, 5], bodyMin: 0.7, bodyMean: 0.8 },
+          loop: { closure: 0.55, steps: [0.6, 0.7], minStep: 0.6, maxStep: 0.7, repeats: [] },
+          warnings: [],
+        },
+        {
+          direction: "right",
+          label: "朝右（正侧面）",
+          mirrored: true,
+          source: "raw-left.png",
+          grid: { cols: 3, rows: 3, frames: 9 },
+          frames: [],
+          spreads: { baseline: 0, height: 2, width: 1 },
+          consistency: { min: 0.41, mean: 0.62, worst: null, bodyMin: 0.7, bodyMean: 0.8 },
+          loop: { closure: 0.55, steps: [], minStep: 0.6, maxStep: 0.7, repeats: [] },
+          warnings: ["这一方向的一句话"],
+        },
+      ],
+    });
+    check("report: it names the run and what drew it", report.includes("# 精灵图集报告 — knight-4way") && report.includes("qwen-image-3.5"));
+    check("report: one section per direction, mirroring said out loud",
+      report.includes("## 方向 down") && report.includes("## 方向 right") && /水平镜像/.test(report));
+    check("report: the frame table is there with measured values", /\| 帧 \| 底边 y \| 脚位 x \|/.test(report) && report.includes("| 1 | 31 | 16.5 |"));
+    check("report: the loop and the batch warnings are carried", /首尾闭合/.test(report) && report.includes("整批的一句话"));
+    check("report: it says how to use the atlas", /TexturePacker/.test(report));
 
     // --- naming ---------------------------------------------------------------------------
     check("stem: separators and control characters are stripped",

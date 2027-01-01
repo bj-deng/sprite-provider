@@ -263,6 +263,12 @@ interface SheetArgs {
   outputDir?: string;
   name?: string;
   contact?: boolean;
+  directions?: string[];
+  mirrorRight?: boolean;
+  fps?: number;
+  gif?: boolean;
+  report?: boolean;
+  engineJson?: boolean;
 }
 
 /** The canonical value `generate_sprite_sheet` answers: files, plus what was measured about them. */
@@ -286,6 +292,13 @@ interface SheetValue {
   scale: number;
   baselineSpread: number;
   veilFraction: number;
+  /** One entry per facing drawn (or `single`): what each one measured, and its preview. */
+  directions: Array<{ direction: string; label: string; mirrored: boolean; frames: string[]; gif: string | null; closure: number }>;
+  gifs: string[];
+  report: string;
+  engineJson: string;
+  /** Billed generation calls this sheet cost. */
+  calls: number;
   warnings: string[];
 }
 
@@ -608,11 +621,13 @@ export function apply(ctx: Context, config: Config): void {
           "near-transparent veil is floored to alpha 0, every frame is cropped to its ink, frames drawn at " +
           "uneven sizes are scaled toward the sheet's median height, and all frames are put on one ground " +
           "line. The result is one PNG per frame plus a one-row atlas, its JSON rect table and a " +
-          "checkerboard contact sheet. Every number in the result (empty or clipped cells, baseline drift, " +
-          "per-frame scale, overlap between frames) is measured from the pixels: report them, and judge the " +
-          "poses by eye on the contact sheet. For animation, pass action for a pose script and set anchor " +
-          "(or pass referenceImage) so all frames are drawn from one character. Use generate_image for a " +
-          "single picture.",
+          "checkerboard contact sheet, an animated GIF preview and a measured report. Every number in the " +
+          "result (empty or clipped cells, baseline drift, per-frame scale, overlap between frames, loop " +
+          "closure) is measured from the pixels: report them, and judge the poses by eye on the contact sheet " +
+          "or the GIF. For animation, pass action for a pose script and set anchor (or pass referenceImage) so " +
+          "all frames are drawn from one character. For a top-down game, pass directions to draw a facing per " +
+          "sheet (a four-way set is often what is wanted); right is mirrored from left instead of being drawn. " +
+          "Use generate_image for a single picture.",
         parameters: {
           type: "object",
           additionalProperties: false,
@@ -697,6 +712,32 @@ export function apply(ctx: Context, config: Config): void {
               type: "boolean",
               description: "Write a checkerboard contact sheet of the frames on transparency. Default true.",
             },
+            directions: {
+              type: "array",
+              items: { type: "string", enum: ["down", "up", "left", "right"] },
+              description:
+                "The facings to draw, one sheet each: [\"down\",\"left\",\"right\",\"up\"] is a four-way set. " +
+                "Each facing is its own billed call; right is mirrored from left by default. Omit for one free-form sheet.",
+            },
+            mirrorRight: {
+              type: "boolean",
+              description:
+                "Derive right by mirroring left instead of drawing it. Default true — same silhouette, no extra call. " +
+                "Set false only for a character whose right side really differs (a one-handed weapon, readable text).",
+            },
+            fps: { type: "number", description: "Playback rate of the animated GIF preview. Default 12." },
+            gif: {
+              type: "boolean",
+              description: "Write one animated GIF per facing, so the cycle can be judged by eye. Default true.",
+            },
+            report: {
+              type: "boolean",
+              description: "Write a Markdown report of every measured number. Default true.",
+            },
+            engineJson: {
+              type: "boolean",
+              description: "Write the TexturePacker/Phaser (JSON Hash) rect table. Default true.",
+            },
           },
           required: ["prompt", "provider"],
         },
@@ -731,6 +772,26 @@ export function apply(ctx: Context, config: Config): void {
               scale: { type: "number" },
               baselineSpread: { type: "number" },
               veilFraction: { type: "number" },
+              directions: {
+                type: "array",
+                items: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    direction: { type: "string" },
+                    label: { type: "string" },
+                    mirrored: { type: "boolean" },
+                    frames: { type: "array", items: { type: "string" } },
+                    gif: { type: "string" },
+                    closure: { type: "number" },
+                  },
+                  required: ["direction", "label", "mirrored", "frames", "gif", "closure"],
+                },
+              },
+              gifs: { type: "array", items: { type: "string" } },
+              report: { type: "string" },
+              engineJson: { type: "string" },
+              calls: { type: "number" },
               warnings: { type: "array", items: { type: "string" } },
             },
             required: [
@@ -751,6 +812,11 @@ export function apply(ctx: Context, config: Config): void {
               "scale",
               "baselineSpread",
               "veilFraction",
+              "directions",
+              "gifs",
+              "report",
+              "engineJson",
+              "calls",
               "warnings",
             ],
           },
@@ -763,6 +829,16 @@ export function apply(ctx: Context, config: Config): void {
                 `overlap between frames ${value.overlap}` +
                 (value.veilFraction > 0 ? `, veil floored: ${(value.veilFraction * 100).toFixed(1)}%` : ""),
               `  atlas: ${value.atlas}  (+ ${value.atlasJson})`,
+              ...(value.directions.length > 1
+                ? [
+                    `  directions: ${value.directions
+                      .map((one) => `${one.direction}${one.mirrored ? "(mirrored)" : ""} ${(one.closure * 100).toFixed(0)}% closure`)
+                      .join(", ")} — ${value.calls} billed call(s)`,
+                  ]
+                : []),
+              ...(value.report !== "" ? [`  report: ${value.report}`] : []),
+              ...(value.engineJson !== "" ? [`  engine JSON: ${value.engineJson}`] : []),
+              ...value.gifs.map((file) => `  preview: ${file}`),
               ...value.frames.map((file) => `  ${file}`),
               ...(value.warnings ?? []).map((warning) => `  warning: ${warning}`),
             ];
@@ -785,6 +861,12 @@ export function apply(ctx: Context, config: Config): void {
               ...(args.model === undefined ? {} : { model: args.model }),
               ...(args.referenceImage === undefined ? {} : { referenceImage: args.referenceImage }),
               ...(args.contact === undefined ? {} : { contact: args.contact }),
+              ...(args.directions === undefined ? {} : { directions: args.directions }),
+              ...(args.mirrorRight === undefined ? {} : { mirrorRight: args.mirrorRight }),
+              ...(args.fps === undefined ? {} : { fps: args.fps }),
+              ...(args.gif === undefined ? {} : { gif: args.gif }),
+              ...(args.report === undefined ? {} : { report: args.report }),
+              ...(args.engineJson === undefined ? {} : { engineJson: args.engineJson }),
               ...(outputDirFor(args.outputDir, current) === undefined
                 ? {}
                 : { outputDir: outputDirFor(args.outputDir, current) }),
@@ -810,6 +892,18 @@ export function apply(ctx: Context, config: Config): void {
               scale: result.measurements.scale,
               baselineSpread: result.measurements.baselineSpread,
               veilFraction: result.measurements.veil.fraction,
+              directions: result.directions.map((one) => ({
+                direction: one.direction,
+                label: one.label,
+                mirrored: one.mirrored,
+                frames: one.frames,
+                gif: one.gif ?? "",
+                closure: one.loop.closure,
+              })),
+              gifs: result.gifs,
+              report: result.report ?? "",
+              engineJson: result.engineJson ?? "",
+              calls: result.measurements.calls,
               warnings: result.warnings,
             };
           } catch (err) {

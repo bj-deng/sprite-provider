@@ -48,8 +48,11 @@ Everything lands in one folder, `<outputDir>/<name>/`:
 | `<name>-sheet.png` (`qwen-xxxx-1.png` etc.) | the raw answer, exactly as received (whatever the provider named it) |
 | `<name>-clean.png` | the same canvas with the background floored to alpha 0 |
 | `frames/<name>-f01.png` … | one PNG per frame, at the export canvas size |
-| `<name>-atlas.png` | all frames side by side in one row |
+| `<name>-atlas.png` | all frames side by side in one row — or one row per facing for a four-way set |
 | `<name>-atlas.json` | the rect table below |
+| `<name>-phaser.json` | the same rects as a TexturePacker (JSON Hash) table, one `frameTags` entry per facing |
+| `<name>-anim.gif` (or `-anim-<facing>.gif`) | the cycle as an animated GIF, one palette, one transparent index |
+| `<name>-report.md` | every measured number, per facing, as a page a person can read |
 | `<name>-contact.png` | the checkerboard preview |
 
 `<name>-atlas.json`:
@@ -69,6 +72,42 @@ Everything lands in one folder, `<outputDir>/<name>/`:
 ```
 
 `ok: false` is an empty cell — reported, never filled in.
+
+## Four facings in one call: `directions`
+
+A walk cycle that only faces the camera is half a game asset. `directions: ["down","left","right","up"]` (or
+`"4"`) draws **one sheet per facing** and keeps the results in one atlas, one rect table and one texture:
+
+- **`right` is mirrored from `left`, not drawn.** It is the same silhouette; a second call buys a
+  slightly different character, not a better sprite. Pass `mirrorRight: false` only for a character whose
+  right side really differs (a one-handed weapon, readable text).
+- **Each drawn facing is its own billed call.** Four facings therefore cost three calls, and the result
+  says `calls` out loud so nobody has to infer it.
+- **The atlas becomes a stack**: one row per facing, one column per frame. `atlas.json` gains `rows` and a
+  `direction` field per frame; `-phaser.json` gains one `frameTags` entry per facing
+  (`walk_down`, `walk_left`, `walk_right`, `walk_up`).
+- **The prompt states the camera**: each facing adds one line (`7. 视角：…；N 格必须是这同一个朝向，任何一格都不得转身`),
+  which is what turns "a knight's walk" into four different views of the same knight.
+
+Measured on the live endpoint, 2027-01-01, `--frames 8 --frameSize 128 --action walk --directions down,left,right,up`:
+3 billed calls, 32 frames, 8/8 cells per facing, one ground line per facing, loop closure 76% / 73% / 73%
+(mirrored) / 84%. The four rows of the atlas are visibly a front view, a left profile, its mirror, and a
+back view — the facing line is what did that, not luck.
+
+## The loop numbers
+
+A cycle is judged by three measured things, all reported per facing:
+
+| Number | What it says | What a person does about it |
+|---|---|---|
+| `closure` | overlap between the **last** frame and the **first** — the seam the animation jumps across | under 25% it pops on every wrap: reorder poses or reroll that facing |
+| `steps` (min–max) | overlap between each frame and the next | a max/min ratio over 4 means one gap is much bigger than the rest — a hitch, not a cycle |
+| `repeats` | adjacent pairs at ≥ 97% overlap | that limb freezes for a frame; usually a duplicated cell |
+
+`-anim.gif` is where these numbers become visible: it exists so the cycle can be judged by eye without
+opening eight PNGs. It is one palette for the whole cycle (per-frame palettes shimmer) and one transparent
+index taken from the quantizer, because GIF has one-bit alpha and a sprite sheet's background is already
+floored to 0. Do not ship the GIF as the game asset — it is a preview.
 
 ## What the result reports, and why
 
@@ -93,7 +132,8 @@ DASHSCOPE_API_KEY=sk-... npm run verify:sheet -- --frames 8 --frameSize 128 --ac
 ```
 
 Flags: `--frames`, `--frameSize`, `--provider`, `--size`, `--action`, `--anchor`, `--normalize none|height`,
-`--name`, `--prompt`. Each run is one billed call (two with `--anchor`).
+`--directions down,left,right,up|4`, `--name`, `--prompt`. Each run is one billed call per drawn facing
+(three for a four-way set, since `right` is mirrored), two with `--anchor`.
 
 Measured on the live endpoint, 2027-01-01, `--frames 8 --frameSize 128`:
 
@@ -113,7 +153,8 @@ arrived, which is why the HTTP default is two retries with 0.7s/2.1s backoff.
 
 ## Offline check
 
-`npm run check:sheet` — 50 checks, no key, no network. Synthetic sheets are drawn here with known
+`npm run check:sheet` — 83 checks, no key, no network. Synthetic sheets are drawn here with known
 rectangles: the veil at alpha 5, one cell knowingly empty, one figure knowingly wider than its cell,
-frames knowingly 33% apart in height. The pipeline has to find all of it, floor the veil, align the
+frames knowingly 33% apart in height; plus an asymmetric mark to prove the mirror flips the right way, a
+two-row stack to prove the atlas bands, and a GIF that has to come out as real GIF89a bytes. The pipeline has to find all of it, floor the veil, align the
 baselines, keep the frames on a pixel grid, and round-trip PNG without touching a pixel.

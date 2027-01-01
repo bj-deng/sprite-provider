@@ -142,7 +142,7 @@ export async function encodePng(image: Decoded): Promise<Buffer> {
  * same scale, only the limbs change", "feet on the cell's bottom edge", and a flat list of what not
  * to draw (no separators, labels, numbers, borders, ground shadows).
  */
-export function buildSheetPrompt(ask: string, grid: Grid, poses?: string[]): string {
+export function buildSheetPrompt(ask: string, grid: Grid, poses?: string[], facing?: string): string {
   const total = grid.frames;
   const lines = [
     ask.trim(),
@@ -155,6 +155,13 @@ export function buildSheetPrompt(ask: string, grid: Grid, poses?: string[]): str
     `5. 不要画任何分隔线、网格线、边框、编号、文字、底色、地面、投影或装饰；`,
     `6. 像素风，硬边，无抗锯齿，无额外描边。`,
   ];
+  if (facing !== undefined && facing.trim() !== "") {
+    // The facing is the one constraint a four-way set adds, and a model told "a knight's walk" without it
+    // answers the front view it likes best — every cell of every direction then faces the same way.
+    lines.push(
+      `7. 视角：${facing.trim()}；${total} 格必须是这同一个朝向，任何一格都不得转身、不得换视角。`,
+    );
+  }
   if (poses !== undefined && poses.length > 0) {
     // Naming each cell's pose is what turns "nine drawings of a knight" into a cycle: told only
     // "a walk cycle", the model poses the character however it likes per cell.
@@ -722,12 +729,16 @@ export interface AtlasFrame {
   ok: boolean;
   clipped: boolean;
   coverage: number;
+  /** Which direction this frame belongs to, when the run drew a set rather than one sheet. */
+  direction?: string;
 }
 
 export interface Atlas {
   image: string;
-  sheet: { width: number; height: number; cols: number; rows: number; frames: number; source: { file: string; width: number; height: number } };
+  sheet: { width: number; height: number; cols: number; rows: number; frames: number; source: { file: string; width: number; height: number }; directions?: string[] };
   frame: { width: number; height: number; margin: number; scale: number; align: FrameAlign; alphaFloor: number };
+  /** One entry per direction when the atlas is stacked (a frame per column, a direction per row). */
+  rows?: Array<{ name: string; y: number; frames: number }>;
   frames: AtlasFrame[];
   generator: { provider: string; model: string; prompt: string };
 }
@@ -737,4 +748,173 @@ export function stemFor(name: string | undefined, fallback: string): string {
   const text = (name ?? "").trim();
   const cleaned = text.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, "-").replace(/^[-.]+|[-.]+$/g, "");
   return cleaned.length > 0 ? cleaned.slice(0, 48) : fallback;
+}
+
+/**
+ * The same picture, mirrored. How 2D games have made the right-facing view forever.
+ *
+ * The alternative is a second paid call for a silhouette that must then match the first one exactly,
+ * which it will not: a model asked twice for "facing right" answers a different character's right.
+ */
+export function flipHorizontal(image: Decoded): Decoded {
+  const { width, height, data } = image;
+  const out = new Uint8Array(data.length);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const from = (y * width + x) * 4;
+      const to = (y * width + (width - 1 - x)) * 4;
+      out[to] = at(data, from);
+      out[to + 1] = at(data, from + 1);
+      out[to + 2] = at(data, from + 2);
+      out[to + 3] = at(data, from + 3);
+    }
+  }
+  return { data: out, width, height };
+}
+
+/** One direction's place in a stacked atlas. */
+export interface AtlasRow {
+  name: string;
+  /** Top pixel row of this direction's band. */
+  y: number;
+  frames: number;
+}
+
+export interface RowAtlas {
+  image: Decoded;
+  rows: AtlasRow[];
+  columns: number;
+}
+
+/**
+ * A direction per row, a frame per column: the shape a game imports as one texture.
+ *
+ * A four-direction set is four cycles that must be cut identically; keeping them in one file means one
+ * texture, one rect table and no chance of the side views landing in different canvases. Rows shorter
+ * than the longest one are padded with transparent cells rather than rejected — a set whose directions
+ * came back with different frame counts is still usable, and the padding is where a game expects it.
+ */
+export function packAtlasRows(
+  rows: Array<{ name: string; frames: ComposedFrame[] }>,
+  frameSize: number,
+): RowAtlas {
+  const columns = Math.max(1, ...rows.map((row) => row.frames.length));
+  const width = frameSize * columns;
+  const height = frameSize * Math.max(1, rows.length);
+  const out: Decoded = { data: new Uint8Array(width * height * 4), width, height };
+  const placed: AtlasRow[] = [];
+  for (const [rowIndex, row] of rows.entries()) {
+    const y = rowIndex * frameSize;
+    for (const [colIndex, frame] of row.frames.entries()) {
+      if (frame.image.width !== frameSize || frame.image.height !== frameSize) {
+        throw new Error(`atlas: ${row.name} frame ${colIndex + 1} is not ${frameSize}px; compose it first`);
+      }
+      for (let y2 = 0; y2 < frameSize; y2++) {
+        const from = y2 * frameSize * 4;
+        out.data.set(
+          frame.image.data.subarray(from, from + frameSize * 4),
+          ((y + y2) * width + colIndex * frameSize) * 4,
+        );
+      }
+    }
+    placed.push({ name: row.name, y, frames: row.frames.length });
+  }
+  return { image: out, rows: placed, columns };
+}
+
+/** What one finished frame measures, inside its own export canvas. */
+export interface InkMetrics {
+  /** Ink box height and width in canvas pixels; 0 for an empty canvas. */
+  height: number;
+  width: number;
+  /** Bottom ink row, and the horizontal centroid of the lowest ink rows (the foot). */
+  bottom: number;
+  foot: number;
+  /** Ink pixels over canvas pixels. */
+  coverage: number;
+}
+
+export function inkMetrics(frame: Decoded): InkMetrics {
+  const { width, height, data } = frame;
+  let top = -1;
+  let bottom = -1;
+  let left = width;
+  let right = -1;
+  let ink = 0;
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      if (at(data, (y * width + x) * 4 + 3) === 0) continue;
+      ink++;
+      if (top === -1) top = y;
+      bottom = y;
+      if (x < left) left = x;
+      if (x > right) right = x;
+    }
+  }
+  if (ink === 0) return { height: 0, width: 0, bottom: -1, foot: -1, coverage: 0 };
+  let sum = 0;
+  let count = 0;
+  for (let y = Math.max(0, bottom - 3); y <= bottom; y++) {
+    for (let x = 0; x < width; x++) {
+      if (at(data, (y * width + x) * 4 + 3) === 0) continue;
+      sum += x;
+      count++;
+    }
+  }
+  return {
+    height: bottom - top + 1,
+    width: right - left + 1,
+    bottom,
+    foot: count === 0 ? -1 : Number((sum / count).toFixed(2)),
+    coverage: Number((ink / (width * height)).toFixed(4)),
+  };
+}
+
+/** Whether a cycle closes: the last frame has to read as the frame before the first. */
+export interface LoopFacts {
+  /** Overlap between the last frame and the first: the seam the animation jumps across. */
+  closure: number;
+  /** Overlap between each frame and the next, in cycle order. */
+  steps: number[];
+  minStep: number;
+  maxStep: number;
+  /** Adjacent pairs that are effectively the same drawing — a stalled limb, or a duplicated cell. */
+  repeats: Array<[number, number]>;
+}
+
+/**
+ * The numbers a cycle lives or dies by.
+ *
+ * `closure` is the seam: on a walk, the last pose leads back into the first, so a low number means the
+ * animation pops every time it loops. `steps` is the evenness of the motion: one big gap and seven tiny
+ * ones is a hitch, not a cycle. `repeats` catches the failure a model makes most — two cells drawn
+ * identically, so a limb freezes for a frame.
+ */
+export function loopFacts(frames: Decoded[], opts: { repeatAbove?: number } = {}): LoopFacts {
+  const repeatAbove = opts.repeatAbove ?? 0.97;
+  if (frames.length === 0) return { closure: 0, steps: [], minStep: 0, maxStep: 0, repeats: [] };
+  const steps: number[] = [];
+  const repeats: Array<[number, number]> = [];
+  for (let i = 0; i < frames.length; i++) {
+    const a = frames[i];
+    const b = frames[(i + 1) % frames.length];
+    if (a === undefined || b === undefined) continue;
+    const score = alphaIoU(a, b);
+    if (i + 1 < frames.length) {
+      steps.push(Number(score.toFixed(3)));
+      if (score >= repeatAbove) repeats.push([i + 1, i + 2]);
+    }
+  }
+  const closurePair: [Decoded, Decoded] | null =
+    frames.length > 1 && frames[0] !== undefined && frames[frames.length - 1] !== undefined
+      ? [frames[frames.length - 1] as Decoded, frames[0]]
+      : null;
+  const closure = closurePair === null ? 1 : alphaIoU(closurePair[0], closurePair[1]);
+  return {
+    closure: Number(closure.toFixed(3)),
+    steps,
+    minStep: steps.length === 0 ? 0 : Math.min(...steps),
+    maxStep: steps.length === 0 ? 0 : Math.max(...steps),
+    repeats,
+  };
 }

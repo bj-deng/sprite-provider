@@ -24,8 +24,15 @@ export * from "./settings.js";
 export { probeModels } from "./probe.js";
 export type { ProbeAnswer } from "./probe.js";
 export * from "./sheet.js";
+export * from "./directions.js";
+export { encodeGif, gifDelayMs } from "./gif.js";
+export { buildEngineAtlas, engineRowsFor, frameLabel } from "./engine.js";
+export type { EngineAtlas, EngineAtlasInput, EngineRow } from "./engine.js";
+export { buildSheetReport } from "./report.js";
+export type { ReportDirection, ReportInput } from "./report.js";
 export { generateSpriteSheet } from "./sheet-run.js";
 export type {
+  DirectionOutcome,
   SpriteSheetMeasurement,
   SpriteSheetRequest,
   SpriteSheetResult,
