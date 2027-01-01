@@ -111,16 +111,19 @@ window.__ModuleLoader__.load({
       note: { fontSize: "12px", lineHeight: 1.55 },
       head: {
         display: "flex",
-        alignItems: "center",
+        alignItems: "flex-end",
         justifyContent: "space-between",
         gap: "12px",
         flexWrap: "wrap",
-        position: "sticky",
-        top: 0,
-        zIndex: 2,
-        padding: "10px 0",
-        background: "var(--dsh-bg, #fff)",
+        paddingBottom: "10px",
         borderBottom: "1px solid " + C.line,
+      },
+      footer: {
+        display: "flex",
+        flexDirection: "column",
+        gap: "8px",
+        paddingTop: "12px",
+        borderTop: "1px solid " + C.line,
       },
       group: { display: "flex", flexDirection: "column", gap: "8px" },
       groupTitle: { fontSize: "11.5px", fontWeight: 600, letterSpacing: ".06em", color: C.dim, textTransform: "uppercase" },
@@ -719,44 +722,9 @@ window.__ModuleLoader__.load({
                   }),
                 ],
               }),
-              jsxs("div", {
-                style: S.actions,
-                children: [
-                  jsx("button", {
-                    style: S.primary,
-                    disabled: busy === "save",
-                    onClick: save,
-                    children: busy === "save" ? "保存中…" : "保存",
-                  }),
-                  jsx("button", {
-                    style: S.button,
-                    disabled: busy === "reload",
-                    onClick: async () => {
-                      setBusy("reload");
-                      setNote("");
-                      try {
-                        setDraft(await readConfig());
-                        setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-                      } catch (err) {
-                        setError(err.message);
-                      } finally {
-                        setBusy("");
-                      }
-                    },
-                    children: "重新读取",
-                  }),
-                ],
-              }),
+              jsx("span", { style: S.caption, children: "改完在底部点保存" }),
             ],
           }),
-
-          note ? jsx("div", { style: { ...S.note, color: C.good }, children: note }) : null,
-          tested
-            ? jsx("div", {
-                style: { ...S.note, color: tested.ok ? C.good : C.bad },
-                children: (tested.ok ? "✓ " : "✗ ") + tested.provider + "：" + tested.detail,
-              })
-            : null,
 
           jsxs("div", {
             style: S.group,
@@ -785,6 +753,48 @@ window.__ModuleLoader__.load({
             children: [
               jsx("div", { style: S.groupTitle, children: "维护" }),
               card("advanced", "Key 与配置文件", draft.path, C.dim, advancedBody),
+            ],
+          }),
+
+          jsxs("div", {
+            style: S.footer,
+            children: [
+              jsxs("div", {
+                style: S.actions,
+                children: [
+                  jsx("button", {
+                    style: S.primary,
+                    disabled: busy === "save",
+                    onClick: save,
+                    children: busy === "save" ? "保存中…" : "保存",
+                  }),
+                  jsx("button", {
+                    style: S.button,
+                    disabled: busy === "reload",
+                    onClick: async () => {
+                      setBusy("reload");
+                      setNote("");
+                      try {
+                        setDraft(await readConfig());
+                        setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+                      } catch (err) {
+                        setError(err.message);
+                      } finally {
+                        setBusy("");
+                      }
+                    },
+                    children: "重新读取",
+                  }),
+                  jsx("span", { style: S.caption, children: "保存后下一次调用即生效，不用重启" }),
+                ],
+              }),
+              note ? jsx("div", { style: { ...S.note, color: C.good }, children: note }) : null,
+              tested
+                ? jsx("div", {
+                    style: { ...S.note, color: tested.ok ? C.good : C.bad },
+                    children: (tested.ok ? "✓ " : "✗ ") + tested.provider + "：" + tested.detail,
+                  })
+                : null,
             ],
           }),
         ],
