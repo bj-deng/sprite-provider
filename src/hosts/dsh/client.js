@@ -321,6 +321,16 @@ window.__ModuleLoader__.load({
             },
             outputDir: draft.outputDir,
             timeoutMs: Number(draft.timeoutMs) || 0,
+            // The CLI section is part of the same file, so it is part of the same patch. Leaving it out is
+            // what made a typed repository root look unsavable: the page sent everything else, the host
+            // answered with the cli it already had, and the field was repainted back to the old value
+            // (2026-01). Sent on every save, empty strings included — clearing a box must clear the path.
+            cli: {
+              command: String((draft.cli && draft.cli.command) || "").trim(),
+              python: String((draft.cli && draft.cli.python) || "").trim(),
+              root: String((draft.cli && draft.cli.root) || "").trim(),
+              timeoutMs: Number(draft.cli && draft.cli.timeoutMs) || 0,
+            },
             sheet: {
               frames: Number(draft.sheet.frames) || 8,
               frameSize: Number(draft.sheet.frameSize) || 128,
@@ -709,6 +719,15 @@ window.__ModuleLoader__.load({
       // provider: a card here can only pass arguments to the vendored CLI, so it shows where that CLI is,
       // not a key. Everything folded: one line saying whether a CLI was found.
       const cli = draft.cli || { command: "", python: "", root: "", timeoutMs: 180000 };
+      // Edits to the CLI card go through this: the section is optional in the file, so a draft that never
+      // had one must not make an assignment into a missing section throw inside a React event handler — an
+      // exception there leaves the field looking typed and the draft untouched, which is how this section
+      // stayed unsavable.
+      const editCli = (mutate) =>
+        edit((next) => {
+          next.cli = { command: "", python: "", root: "", timeoutMs: 180000, ...(next.cli || {}) };
+          mutate(next.cli);
+        });
       const cliSummary = cli.command
         ? "自定义命令"
         : (cli.root ? cli.root : "自动查找仓库") + (cli.python ? " · " + cli.python : " · 自动选解释器");
@@ -729,9 +748,9 @@ window.__ModuleLoader__.load({
                 hint: "含 sprite_gen/cli.py 的那一层；留空从插件自身向上找",
                 children: jsx("input", {
                   style: S.input,
-                  placeholder: "如 D:\\code\\sprite-provider",
+                  placeholder: "如 D:\\Projects\\AI\\sprite-provider",
                   value: cli.root || "",
-                  onChange: (event) => edit((next) => (next.cli.root = event.target.value)),
+                  onChange: (event) => editCli((one) => (one.root = event.target.value)),
                 }),
               }),
               jsx(Field, {
@@ -742,7 +761,7 @@ window.__ModuleLoader__.load({
                   style: S.input,
                   placeholder: "如 python3 或 venv 里的绝对路径",
                   value: cli.python || "",
-                  onChange: (event) => edit((next) => (next.cli.python = event.target.value)),
+                  onChange: (event) => editCli((one) => (one.python = event.target.value)),
                 }),
               }),
             ],
@@ -757,7 +776,7 @@ window.__ModuleLoader__.load({
                   style: S.input,
                   placeholder: "如 sprite-gen 或 C:\\venv\\Scripts\\python.exe",
                   value: cli.command || "",
-                  onChange: (event) => edit((next) => (next.cli.command = event.target.value)),
+                  onChange: (event) => editCli((one) => (one.command = event.target.value)),
                 }),
               }),
               jsx(Field, {
@@ -767,7 +786,7 @@ window.__ModuleLoader__.load({
                 children: jsx("input", {
                   style: S.input,
                   value: String(cli.timeoutMs),
-                  onChange: (event) => edit((next) => (next.cli.timeoutMs = event.target.value)),
+                  onChange: (event) => editCli((one) => (one.timeoutMs = event.target.value)),
                 }),
               }),
             ],

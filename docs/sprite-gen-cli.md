@@ -64,6 +64,8 @@
 
 卡片上的「检测 CLI（不花钱）」按钮只做一次 `import sprite_gen.cli`，不出图、不计费。
 
+**0.6.2 修了一个真的存不进去的坑**：这四格的值原先没有进保存请求的 patch——只有 Key、模型、出图默认值进了——所以打完字一按「检测 CLI」（它会先保存再测），宿主用旧配置回复，字段被回滚，磁盘上的 JSON 也没变。现在 `cli` 段随同一次保存一起写，清空某格也会真的清空（不再被当成「没改」）。回归断言在 `npm run check:dsh`。
+
 ## 成本
 
 `gen` / `gen-set` / `logo` / `pixel-draw` / 视频类动词按调用计费，与本插件自己的工具一样按次；`prepare`、`extract`、`compose-*`、`inspect`、`score`、`capabilities` 不联网、不花钱。

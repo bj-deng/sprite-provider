@@ -681,6 +681,11 @@ async function main(): Promise<number> {
     check("cli core: the only spawn is in core/cli.ts", !/\bspawn(Sync)?\s*\(/.test(host));
     const panel = await readFile(path.join(HERE, "..", "src", "hosts", "dsh", "client.js"), "utf8");
     check("panel: a card for the optional CLI", /card\("cli"/.test(panel) && /sprite-gen CLI/.test(panel));
+    // The CLI box is only real if the same save that writes everything else writes it too: it was left out
+    // of the patch until 0.6.2, so a typed repository root was answered with the old one and repainted back.
+    const patchBlock = panel.slice(panel.indexOf("const patch = {"), panel.indexOf("// A key box is only sent"));
+    check("panel: the save patch carries the CLI section", /cli:\s*\{/.test(patchBlock) && /root:/.test(patchBlock));
+    check("panel: CLI edits go through one helper", /editCli\(/.test(panel) && !/next\.cli\.\w+\s*=/.test(panel));
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });
