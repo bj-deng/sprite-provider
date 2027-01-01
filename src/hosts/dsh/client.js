@@ -123,7 +123,14 @@ window.__ModuleLoader__.load({
         flexDirection: "column",
         gap: "8px",
         paddingTop: "12px",
+        paddingBottom: "10px",
         borderTop: "1px solid " + C.line,
+        // The page is taller than the viewport, so the save bar rides the bottom edge instead of the
+        // end of the document. `Canvas` is the browser's own page colour, so it matches the theme.
+        position: "sticky",
+        bottom: "0",
+        zIndex: 2,
+        background: "Canvas",
       },
       group: { display: "flex", flexDirection: "column", gap: "8px" },
       groupTitle: { fontSize: "11.5px", fontWeight: 600, letterSpacing: ".06em", color: C.dim, textTransform: "uppercase" },

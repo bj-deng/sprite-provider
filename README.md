@@ -1,24 +1,25 @@
 <h1 align="center">sprite-provider</h1>
 
-<p align="center"><b>把 sprite-gen 的出图能力装成 DeepSeek Harness 上的三个工具：单图、精灵图集、能力表。</b></p>
+<p align="center"><b>把 sprite-gen 的出图能力接成 DeepSeek Harness 上的工具：单图、精灵图集、能力表，以及可选的 sprite-gen CLI 后端。</b></p>
 
-<p align="center"><sub>插件名 <code>dsh-sprite-provider</code>，包名 <code>sprite-provider</code>。多模型：千问 <code>qwen-image-3.5</code> / 豆包 <code>doubao-seedream</code> / 任意 OpenAI 兼容端点（含本机 SDXL）。</sub></p>
+<p align="center"><sub>插件名 <code>dsh-sprite-provider</code>，包名 <code>sprite-provider</code>。模型服务按卡片注册：千问 <code>qwen-image-3.5</code> / 豆包 <code>doubao-seedream</code> / 任意 OpenAI 兼容端点（含本机 SDXL）。Python CLI 另支持 codex、grok、openai、higgsfield、antigravity、gemini、qwen、doubao 八个 provider。</sub></p>
 
 这是 [sprite-gen](https://github.com/aldegad/sprite-gen) 的一个 fork：引擎（Python）不动，在它上面加了一层 TypeScript 兼容层和一个 DSH 插件，让**模型自己在对话里调出图**，而不是靠人敲 CLI。
 
-## 装了哪三个工具
+## 装了哪四个工具
 
-| 工具 | 它做什么 | 用谁 |
+| 工具 | 它做什么 | 走哪条路 |
 |---|---|---|
-| `generate_image` | 一张图：文生图 / 图生图，透明通道实测后写盘 | 千问、豆包、OpenAI 兼容 |
+| `generate_image` | 一张图：文生图 / 图生图，透明通道实测后写盘 | 模型服务卡片（千问、豆包、OpenAI 兼容） |
 | `generate_sprite_sheet` | 一次调用得到**可用的**精灵图集：切格、清背景、对齐基线、归一尺寸、出 atlas + JSON + GIF 预览 + 测量报告；给 `directions` 就出**四方向整套**（朝右由朝左镜像，不多花一次调用） | 同上 |
-| `list_image_providers` | 注册表的实时能力表（谁支持透明、图生图、seed、批量） | 无（不花钱） |
+| `list_image_providers` | 注册表的实时能力表（谁支持透明、图生图、seed、批量） | 不计费 |
+| `sprite_gen_cli` | 调用仓库内的 Python CLI，跑原生工具未覆盖的能力：色度键透明、朝向校验、`compose-atlas`、`cutout` 等。`--provider` 指定后端，名字不在注册表里时在启动子进程前就拒绝并列出可选项 | 八个 provider；千问的 Key 自动注入 `DASHSCOPE_API_KEY` |
 
-每个返回值里的每个数字都是**量出来的**：空格数、裁切数、对齐前后的基线漂移、被清成 alpha 0 的像素数、缩放因子、帧间轮廓重叠、循环首尾闭合与逐帧步进。做不到的事情它写"做不到"，不写"已完成"。详见 [docs/sprite-sheet.md](docs/sprite-sheet.md)。
+每个返回值里的每个数字都是**量出来的**：空格数、裁切数、对齐前后的基线漂移、被清成 alpha 0 的像素数、缩放因子、帧间轮廓重叠、循环首尾闭合与逐帧步进。做不到的事情它写"做不到"。详见 [docs/sprite-sheet.md](docs/sprite-sheet.md)。
 
 ## 配置（有两条路，任选）
 
-**路一：插件页里填（0.2.0 起，推荐）。** 插件页 → `sprite-provider` → **设置**：填千问 Key、勾要用的模型、设图集默认值，点保存。**下一次调用就生效，不用重启、不用碰 YAML。** 设置存在 `~/.dsh/sprite-provider.config.json`（只有当前账号能读，Key 在页面上永远以 `sk-ws-…bwT6` 形式回显）。页面上还有「测试千问 Key」，它只 `GET /models`，不出一张图、不花一分钱。
+**路一：插件页里填（推荐）。** 插件页 → `sprite-provider` → **设置**。页面按分组折叠：模型服务（每个适配器一张卡，勾「启用」才会注册给模型）、出图默认值、高级后端（sprite-gen CLI）、维护（Key 与配置文件）。字段提示写的是用途与默认值，每个卡的按钮在自己下方回报结果。保存在 `~/.dsh/sprite-provider.config.json`，Key 在页面上以 `sk-ws-….bwT6` 掩码回显，并标出来源（设置文件 / profile 配置 / 环境变量）。「测试连接」只校验端点与 Key，不出图。
 
 **路二：cordis patch（老办法）。**
 
@@ -57,13 +58,13 @@ dsh plugin --profile desktop add file:C:\path\to\sprite-provider   # 1. 装包
 
 | 检查 | 结果 |
 |---|---|
-| `npm run check:plumbing` | 67/67，离线，不花钱 |
-| `npm run check:dsh` | 92/92：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘 |
+| `npm run check:plumbing` | 67/67，离线 |
+| `npm run check:dsh` | 97/97：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘；另断言 CLI 段进 patch、`--provider` 名单与前置拒绝、每个卡的按钮在自己的卡里回报结果 |
 | `npm run check:sheet` | 93/93：合成图里埋已知空格、已知裁切、已知高度差、已知细长离群帧；两张大图各自缩放到同一个目标身高 |
 | `npm run check:settings` | 61/61：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码、CLI 区块往返 |
-| `npm run check:cli` | 31/31：用 `node` 冒充解释器，断言参数是一个个数组元素（不过 shell）、退出码/超时/stderr 透传、目录 diff 与 alpha 实测；本机有能 `import sprite_gen` 的 Python 时再跑一遍真实 `capabilities` |
+| `npm run check:cli` | 37/37：用 `node` 冒充解释器，断言参数是一个个数组元素（不过 shell）、退出码/超时/stderr 透传、目录 diff 与 alpha 实测、八个 provider 名与 `--provider=` 写法；本机有能 `import sprite_gen` 的 Python 时再跑一遍真实 `capabilities` |
 | 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；单图与图生图亦通 |
-| DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，0.4.0 四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告，4 次计费调用），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；设置页在 GUI 里改帧数、改模型后点保存，`~/.dsh/sprite-provider.config.json` 真的写出来（两次），保存后的插件重载不影响后续调用，Key 打码 |
+| DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；会话里让模型自己调 `sprite_gen_cli gen --provider qwen` 出一条 1024×1024 立绘（40 秒）；设置页在 GUI 里改字段、点保存，`~/.dsh/sprite-provider.config.json` 真的写出来，Key 打码；「测试连接」「检测 CLI」的结果显示在各自卡片内 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 
 ## 文档

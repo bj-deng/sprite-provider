@@ -697,6 +697,13 @@ async function main(): Promise<number> {
     check("panel: each probe renders its own result line", /resultOf\(one\.id\)/.test(panel) && /resultOf\("cli"\)/.test(panel));
     const footer = panel.slice(panel.indexOf("style: S.footer"));
     check("panel: the footer does not double-report a probe", !/tested\.provider/.test(footer));
+    // Edits happen at the top of a page several screens tall; the save bar has to stay reachable.
+    // The style itself lives in the S table, not at the usage site.
+    const footerStyle = panel.slice(panel.indexOf("footer: {"), panel.indexOf("footer: {") + 600);
+    check(
+      "panel: the save bar sticks to the viewport",
+      /position:\s*"sticky"/.test(footerStyle) && /bottom:\s*"0"/.test(footerStyle),
+    );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(workDir, { recursive: true, force: true });

@@ -53,7 +53,7 @@
 
 ## 设置页
 
-「高级后端（可选）」→ 「sprite-gen CLI」卡片：
+「高级后端」→ 「sprite-gen CLI」卡片：
 
 | 字段 | 含义 |
 |---|---|
@@ -62,20 +62,21 @@
 | 完整命令 | 填了就用它，不再拼 `-m sprite_gen.cli`；适合 pipx、venv 包装脚本 |
 | 单次超时 | 毫秒，`0` 等于 180000 |
 
-卡片上的「检测 CLI（不花钱）」按钮只做一次 `import sprite_gen.cli`，不出图、不计费。
+卡片上的「检测 CLI」按钮只做一次 `import sprite_gen.cli` 探测，不发起出图调用；结果显示在该卡片内。
 
 **0.6.2 修了一个真的存不进去的坑**：这四格的值原先没有进保存请求的 patch——只有 Key、模型、出图默认值进了——所以打完字一按「检测 CLI」（它会先保存再测），宿主用旧配置回复，字段被回滚，磁盘上的 JSON 也没变。现在 `cli` 段随同一次保存一起写，清空某格也会真的清空（不再被当成「没改」）。回归断言在 `npm run check:dsh`。
 
 ## 成本
 
-`gen` / `gen-set` / `logo` / `pixel-draw` / 视频类动词按调用计费，与本插件自己的工具一样按次；`prepare`、`extract`、`compose-*`、`inspect`、`score`、`capabilities` 不联网、不花钱。
+`gen` / `gen-set` / `logo` / `pixel-draw` 与视频类动词每次都调模型，按次计费，与本插件自己的工具一致；`prepare`、`extract`、`compose-*`、`inspect`、`score`、`capabilities` 是本地处理，不发起网络调用。
 
 ## 真机记录
 
 - vm（python 3.12.11 / Pillow 10.4.0 / NumPy 1.26.4）：`capabilities` 一条 JSON 列出全部 64 个动词与 8 个 provider，其中 `gen.providers` 含 `qwen`；`gen --help` 有 `--transparent`。
 - 参数透传、退出码、超时（`124`）、stderr、目录 diff、alpha 测量：见 `npm run check:cli`（用 `node` + stub 冒充解释器，所以没有 Python 的机器也能跑这些断言）。
-- Windows（Harness 那台机，已装 0.6.0）：
+- Windows（Harness 那台机）：
   - **PATH 上没有 `python` / `python3`，但有 `py` 启动器**：`py -3 -V` → Python 3.14.5（`C:\Users\bjden\AppData\Local\Python\pythoncore-3.14-64`）。`py -m <module>` 的透传是通的（`py -m pip --version` 通过），所以 `interpreters()` 里 `py` 加 `-3` 探测、`-m sprite_gen.cli` 的拼法在这台机上成立——用最小 `sprite_gen` stub 包实测：`locateCli` 找到解释器与根目录，`runSpriteGen` 以 `exit 0` 把 `["gen","--provider","qwen","--out","...x.png","--prompt","a b"]` 原样送到模块（带空格的参数仍是一个元素）。
-  - 这台机上**没有仓库副本**（`sprite_gen/` 只在云主机上），`py -3 -c "import PIL, numpy"` → `No module named 'numpy'`。所以现在调 `sprite_gen_cli` 得到的是这一句，而不是崩栈：
-    `找不到 sprite-gen 命令行。试过：sprite-gen @ PATH。 在设置页「sprite-gen CLI（可选）」里填仓库根目录（含 sprite_gen/cli.py）与 Python 解释器，或直接填一条完整命令（例如 venv 里的 python）。`
-  - 要在这台机启用这条路，两步即可：`py -m pip install "pillow>=13" "numpy>=2"`，再把设置页「仓库根目录」指向一个本仓库的检出（`sprite_gen/` 随仓库走）。不启用也不影响任何原生工具。
+  - 这台机上原先**没有仓库副本**（`sprite_gen/` 只在云主机上），`py -3 -c "import PIL, numpy"` → `No module named 'numpy'`，所以调 `sprite_gen_cli` 得到的是找不到命令的提示，而不是崩栈。
+  - 现在已就位：仓库检出 `D:\Projects\AI\sprite-provider`（`pip install -e .`，`sprite-gen 4.8.1`，已装 `pillow 13.0.0` / `numpy 2.6.0`），解释器 `py` = 3.14.5，命令行不在 PATH 上，所以设置页「完整命令」填的是
+    `C:\Users\bjden\AppData\Local\Python\pythoncore-3.14-64\Scripts\sprite-gen.exe`。`检测 CLI` 回报：`找到了：设置里指定的命令 …（工作目录 D:\Projects\AI\sprite-provider）`。
+  - 走这条路真跑通过：`gen --provider qwen --transparent --size 1024x1024` → exit 0、13 秒、`qwen-image-3.5`、alpha 来自原生 RGBA（`alpha_zero 4.5%`）；同一命令经插件链路（`runSpriteGen`，Key 自动注入 `DASHSCOPE_API_KEY`）再跑一次结果一致。Harness 会话里由模型自己调 `sprite_gen_cli gen --provider qwen` 也出过 1024×1024 立绘。
