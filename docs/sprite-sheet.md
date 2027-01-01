@@ -124,6 +124,37 @@ The report gains a **`## 跨方向一致性`** table so the set can be checked a
 median width, median coverage, closure and flagged frames, one row per facing — which is where a 109px row
 next to a 93px row is obvious instead of a feeling.
 
+## One palette for the run, and the grid that was actually drawn
+
+Two more measured facts, both of them about what a model really returns rather than what it was asked for.
+
+**`palette: N` — one palette for the whole run.** A model draws in gradients: one 4-way run measured
+**35,585 distinct colours** in 32 frames, and each facing had invented its own slightly different blues,
+so the set read as four characters in four shades. Quantizing per frame is worse — the palette then changes
+frame to frame and the colour shimmers across the cycle. So `palette: 24` collects every opaque pixel of
+every drawn frame of every facing into one buffer, quantizes it **once**, and maps every frame onto that
+palette (nearest neighbour in RGB). Alpha is never touched: pixels at 0 stay 0, so the silhouettes, the
+alignment and the frame count are the same before and after. Measured on that run: 24 colours out,
+99.9% of opaque pixels moved, worst single-channel shift 58/255.
+
+Read it as a quality dial, not a compression trick: 16–32 is what a pixel-art sheet wants, and a
+`generate_image`-style gradient portrait wants it off (the default `0` leaves the model's colours alone).
+
+**The grid is counted, not assumed.** Asked for a `4×2` sheet, qwen-image-3.5 answered **five figures per
+row** on a 2048×1024 canvas on one facing and four on the others. A 4-column slice then cut one figure plus
+a slice of its neighbour: frames measured `128×71` against a `74×104` median and were reported as "short"
+outliers, while the atlas showed a knight next to half a knight. `detectColumns()` now counts ink runs per
+row band (a gap wider than 0.8% of the sheet width separates figures; a run narrower than 1% is a speck)
+and, when the count differs from the request, slices by what was drawn:
+
+```
+grid: the sheet holds 5 figures per row (5/5), not the 4 asked for — sliced by what is drawn, so 10 frames rather than 8
+```
+
+Rows are taken as given: a model gets the number of rows right far more often than the columns, and
+detecting both at once multiplies the ways the two can disagree. The measurement carries the event as
+`regrid` (`direction`, `requested`, `detected` per row), so a run never silently reinterprets the request.
+
 ## The loop numbers
 
 A cycle is judged by three measured things, all reported per facing:
@@ -149,6 +180,8 @@ floored to 0. Do not ship the GIF as the game asset — it is a preview.
 | `bottoms` | each frame's bottom ink row **after** alignment: one distinct value means one ground line |
 | `scales` | each frame's own factor; uneven values mean the frames came back at different sizes |
 | `veil` | the alpha histogram: `median`, `fraction`, `zeroFraction` (a genuinely cut-out sheet has most pixels at 0), `floored` |
+| `regrid` | facings where the sheet held a different number of figures per row than the prompt asked for, and were sliced by what was drawn |
+| `palette` | `requested` / `colors` / `before` (distinct colours going in) / `movedFraction` / `maxShift`, when `palette` was set |
 | `consistency` | pairwise silhouette overlap: `min`/`mean` over the whole frame (a *pose* number — a walk moves its legs), `bodyMin`/`bodyMean` over each frame's top 55% (an *identity* number) |
 
 A low whole-frame overlap is normal for a cycle and is **not** treated as a failure; the warning line
@@ -162,7 +195,7 @@ DASHSCOPE_API_KEY=sk-... npm run verify:sheet -- --frames 8 --frameSize 128 --ac
 ```
 
 Flags: `--frames`, `--frameSize`, `--provider`, `--size`, `--action`, `--anchor`, `--normalize none|height`,
-`--directions down,left,right,up|4`, `--name`, `--prompt`. Each run is one billed call per drawn facing
+`--palette N`, `--directions down,left,right,up|4`, `--name`, `--prompt`. Each run is one billed call per drawn facing
 (three for a four-way set, since `right` is mirrored), two with `--anchor`.
 
 Measured on the live endpoint, 2027-01-01, `--frames 8 --frameSize 128`:
@@ -174,7 +207,17 @@ Measured on the live endpoint, 2027-01-01, `--frames 8 --frameSize 128`:
 | `--action walk` | 1536x1024 | 8/8 | 82.8% @ α6 | 27px | 0.333 | 0.44 / 0.34 |
 | `--action walk --anchor` | 1536x1024 | 8/8 | 60.3% @ α1 | 21px | 0.300 | 0.33 / 0.22 |
 
-Every run landed 8/8 cells with art, none clipped, and one ground line after alignment. `--anchor`
+Every run landed 8/8 cells with art, none clipped, and one ground line after alignment.
+
+Two four-way runs on 2027-01-02, both `--directions 4 --action walk --palette 24`, 3 billed calls each:
+
+| Run | Frames | Colours out | Identity overlap (bodyMin / bodyMean) | Facing closure (down / left / up) |
+|---|---|---|---|---|
+| `knight-pal24` | 32 (left facing sliced 4 across while it drew 5) | 24 of 38,549 | 0.00 on `left` (two frames read as different drawings) | 54% / 77% / 66% |
+| `knight-regrid` | 32, every facing 4 across | 24 of 35,585 | 0.301 / 0.711 | 69% / 90% / 73% |
+
+The second run is what the two fixes above bought: no slivers, one palette across four facings, a `left`
+row that closes at 90% instead of 77%, and still one outlier (`left_7` narrow) rather than four. `--anchor`
 (one extra call: draw the character once, then use it as the sheet's reference) is what keeps the
 character identical across cells — in the contact sheets the anchored run is the same helmeted knight
 with a plume in all eight cells, while the text-only runs drift in helmet shape and body proportion.

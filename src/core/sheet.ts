@@ -386,6 +386,55 @@ export function sliceSheet(image: Decoded, grid: Grid): SheetSlice {
 }
 
 /**
+ * How many figures a drawn sheet actually holds per row.
+ *
+ * The prompt asks for a grid, and image models answer a grid of their own: asked for 4x2, qwen-image-3.5
+ * drew five per row on a 2048x1024 canvas, so a 4-column slice cut one figure plus a slice of its
+ * neighbour — the frames came back as 128px-wide slivers. Counting the ink columns is what makes the
+ * slicer follow the drawing instead of the request.
+ *
+ * Rows are taken as given: a model gets the number of rows right far more often than the columns, and
+ * detecting both at once multiplies the ways the two can disagree.
+ */
+export function detectColumns(image: Decoded, rows: number): { count: number; perRow: number[] } {
+  const bandHeight = Math.floor(image.height / Math.max(1, rows));
+  // A gap this wide is a gap between figures; anything narrower is the space between an arm and a torso.
+  const minGap = Math.max(2, Math.round(image.width * 0.008));
+  const minRun = Math.max(2, Math.round(image.width * 0.01));
+  const perRow: number[] = [];
+  for (let row = 0; row < Math.max(1, rows); row++) {
+    const top = row * bandHeight;
+    const bottom = row === rows - 1 ? image.height : top + bandHeight;
+    const ink: boolean[] = [];
+    for (let x = 0; x < image.width; x++) {
+      let painted = false;
+      for (let y = top; y < bottom && !painted; y++) {
+        if (at(image.data, (y * image.width + x) * 4 + 3) !== 0) painted = true;
+      }
+      ink.push(painted);
+    }
+    // Runs of ink separated by a wide enough gap, dropping single-pixel specks.
+    let count = 0;
+    let run = 0;
+    let gap = 0;
+    for (const painted of ink) {
+      if (painted) {
+        if (gap >= minGap && run >= minRun) count++;
+        if (gap >= minGap) run = 0;
+        run++;
+        gap = 0;
+      } else {
+        gap++;
+      }
+    }
+    if (run >= minRun) count++;
+    perRow.push(count);
+  }
+  const sorted = [...perRow].sort((a, b) => a - b);
+  return { count: sorted[Math.floor(sorted.length / 2)] ?? 0, perRow };
+}
+
+/**
  * The spread of frame bottoms and heights, in sheet pixels: the jitter the compose step removes.
  *
  * Measured as the gap between the ink's bottom and its own cell's bottom, not as an absolute y: frames

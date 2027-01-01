@@ -165,6 +165,35 @@ async function veiledSheet(width: number, height: number, cols: number, rows: nu
   return sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
 
+/**
+ * A sheet with gradients in it — what a model really draws, and the reason a run gets its own palette.
+ * Alpha stays 0 outside the figures so the veil floor has nothing to do here.
+ */
+async function gradientSheet(width: number, height: number, cols: number, rows: number): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height * 4);
+  const cellW = Math.floor(width / cols);
+  const cellH = Math.floor(height / rows);
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const w = Math.round(cellW * 0.5);
+      const h = Math.round(cellH * 0.8);
+      const x0 = col * cellW + Math.round((cellW - w) / 2);
+      const y0 = (row + 1) * cellH - h;
+      for (let y = y0; y < y0 + h; y += 1) {
+        for (let x = x0; x < x0 + w; x += 1) {
+          const i = (y * width + x) * 4;
+          // 每行一个近似色：同一种蓝从深到浅，量化前有几十种。
+          raw[i] = 40 + ((y - y0) * 2) % 40;
+          raw[i + 1] = 70 + ((y - y0) * 3) % 60;
+          raw[i + 2] = 120 + ((y - y0) * 5) % 80;
+          raw[i + 3] = 255;
+        }
+      }
+    }
+  }
+  return sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
 /** The `size` a request asked for, so the fake answers a sheet the tool can actually cut. */
 function sizeOf(body: Buffer): { width: number; height: number } {
   try {
@@ -206,7 +235,12 @@ async function main(): Promise<number> {
       const wanted = sizeOf(body);
       // Only the sheet check asks for 96x96; every other request gets the plain transparent icon, so the
       // generate_image assertions keep testing transparency rather than the sheet fixture.
-      const answer = wanted.width === 96 ? await veiledSheet(wanted.width, wanted.height, 3, 3) : png;
+      const answer =
+        wanted.width === 96
+          ? await veiledSheet(wanted.width, wanted.height, 3, 3)
+          : wanted.width === 64
+            ? await gradientSheet(wanted.width, wanted.height, 2, 2)
+            : png;
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ created: 1, data: [{ b64_json: answer.toString("base64") }] }));
     })();
@@ -543,6 +577,55 @@ async function main(): Promise<number> {
     check("4-way: the report carries the cross-facing table",
       /## 跨方向一致性/.test(setReport) && /统一归一身高/.test(setReport) && /\| 方向 \| 帧高中位 \| 帧宽中位 \|/.test(setReport),
       setReport.split("\n").filter((line) => /^\| (down|left|right|up) \|/.test(line)).join(" / "));
+
+    // 4d. A palette run: the cap is a request argument, and what comes out is capped.
+    const palValue = (await sheetTool.execute(
+      {
+        prompt: "一个骑士的站立",
+        provider: "openai-compatible",
+        frames: 4,
+        cols: 2,
+        rows: 2,
+        frameSize: 32,
+        size: "64x64",
+        palette: 6,
+        name: "pal-6",
+      },
+      exec,
+    )) as { palette: string; atlas: string; frames: string[]; files: string[] };
+    const atlasRaw = await sharp(palValue.atlas).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const distinct = new Set<number>();
+    for (let i = 0; i < atlasRaw.data.length; i += 4) {
+      if ((atlasRaw.data[i + 3] ?? 0) === 0) continue;
+      distinct.add(((atlasRaw.data[i] ?? 0) << 16) | ((atlasRaw.data[i + 1] ?? 0) << 8) | (atlasRaw.data[i + 2] ?? 0));
+    }
+    check("palette: the run is capped at the colours asked for", distinct.size <= 6, `${distinct.size} colours, cap 6`);
+    check("palette: the colours went in as more than that", /\d+ colours for 4 frames, from (?:[7-9]|\d{2,}) down/.test(palValue.palette),
+      palValue.palette);
+    check("palette: one palette for every frame of the run, not one per frame",
+      distinct.size <= 6 && new Set(palValue.frames).size === palValue.frames.length,
+      `${distinct.size} colours across ${palValue.frames.length} frames`);
+
+    // 4e. The grid that came back is not always the grid that was asked for: the fixture draws three
+    // figures per row, the request says two, and the slicer has to follow the drawing.
+    const misgrid = (await sheetTool.execute(
+      {
+        prompt: "一个骑士的站立",
+        provider: "openai-compatible",
+        frames: 4,
+        cols: 2,
+        rows: 2,
+        frameSize: 32,
+        size: "96x96",
+        name: "misgrid",
+      },
+      exec,
+    )) as { frames: string[]; warnings: string[]; atlas: string };
+    check("grid: a sheet drawn three across is sliced three across, not two",
+      misgrid.frames.length === 6, String(misgrid.frames.length));
+    check("grid: the disagreement is said out loud rather than silently reinterpreted",
+      misgrid.warnings.some((line) => /the sheet holds 3 figures per row \(3\/3\), not the 2 asked for/.test(line)),
+      misgrid.warnings.filter((line) => line.startsWith("grid:")).join(" / "));
 
     // 5. The capability list is what the registry says, not a second table.
     const listTool = byName.get("list_image_providers");

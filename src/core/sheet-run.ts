@@ -24,6 +24,7 @@ import {
   buildSheetPrompt,
   cleanAlpha,
   composeFrames,
+  detectColumns,
   contactSheet,
   decodePng,
   encodePng,
@@ -51,6 +52,7 @@ import {
   type SheetLayout,
   type SheetSlice,
 } from "./sheet.js";
+import { sharePalette, type PaletteFacts } from "./palette.js";
 
 export interface SpriteSheetRequest {
   /** What the character and the action are. The mechanical sheet constraints are added here. */
@@ -115,6 +117,12 @@ export interface SpriteSheetRequest {
    * measurement is reported either way, the pixels are only changed when asked.
    */
   repairOutliers?: boolean;
+  /**
+   * Cap the number of colours in the run. Every drawn frame of every facing is mapped onto one palette
+   * derived from all of them, and alpha is left alone. Omitted or 0 keeps the model's gradients; 16–32
+   * is what a pixel-art sheet wants, and it is also what makes four facings look like one character.
+   */
+  palette?: number;
 }
 
 export interface SpriteSheetMeasurement {
@@ -154,6 +162,20 @@ export interface SpriteSheetMeasurement {
   repairs: string[];
   /** Whether every facing was normalized onto one ink height, and which facing set it. */
   batch: { harmonize: boolean; targetHeight: number | null; source: string | null };
+  /**
+   * Facings whose sheet held a different number of figures than the prompt asked for, and were sliced by
+   * what was drawn. An empty list is the normal case: the model drew the grid it was given.
+   */
+  regrid: Array<{ direction: string; requested: number; detected: number[] }>;
+  /** The shared palette, when one was asked for: what went in, what came out, how far pixels moved. */
+  palette: {
+    requested: number;
+    colors: number;
+    before: number;
+    movedFraction: number;
+    maxShift: number;
+    frames: number;
+  } | null;
   /** Billed generation calls this run made (anchor and each drawn direction count one). */
   calls: number;
 }
@@ -212,6 +234,8 @@ interface RawSheet {
   cleaned: Awaited<ReturnType<typeof cleanAlpha>>;
   slice: SheetSlice;
   spread: { baselineSpread: number; heightSpread: number; widthSpread: number };
+  /** Set when the grid was re-cut to the columns the model actually drew, and not the ones asked for. */
+  regrid: { requested: number; detected: number[] } | null;
   warnings: string[];
 }
 
@@ -227,6 +251,8 @@ interface DrawnSheet {
   cleaned: Awaited<ReturnType<typeof cleanAlpha>>;
   slice: SheetSlice;
   spread: { baselineSpread: number; heightSpread: number; widthSpread: number };
+  /** Inherited from the raw sheet: the grid was re-cut to what was actually drawn. */
+  regrid: { requested: number; detected: number[] } | null;
   composed: ComposeResult;
   frames: ComposedFrame[];
   consistency: Consistency;
@@ -329,7 +355,20 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       floor: alphaFloor,
       ...(req.defringe === undefined ? {} : { defringe: req.defringe }),
     });
-    const slice = sliceSheet(cleaned.image, grid);
+    // The grid the prompt asked for is not always the grid that came back. Count the figures per row and
+    // slice by that, so a five-across answer is five frames and not one frame plus a neighbour's arm.
+    const found = detectColumns(cleaned.image, grid.rows);
+    let used = grid;
+    let regrid: { requested: number; detected: number[] } | null = null;
+    if (found.count >= 2 && found.count !== grid.cols && found.count <= grid.frames) {
+      used = { cols: found.count, rows: grid.rows, frames: found.count * grid.rows };
+      regrid = { requested: grid.cols, detected: found.perRow };
+      own.push(
+        `grid: the sheet holds ${found.count} figures per row (${found.perRow.join("/")}), not the ${grid.cols} asked for — ` +
+          `sliced by what is drawn, so ${used.frames} frames rather than ${grid.frames}`,
+      );
+    }
+    const slice = sliceSheet(cleaned.image, used);
     return {
       direction,
       label,
@@ -340,6 +379,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       cleaned,
       slice,
       spread: frameSpreadFacts(slice),
+      regrid,
       warnings: own,
     };
   };
@@ -359,17 +399,12 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
     const outliers = frameOutliers(composed.frames);
     const fixLines = repairOutliers(composed.frames, outliers, opts.repair === true);
 
+    // Frames are not written here. A run can still change their pixels — the shared palette is derived
+    // from every facing at once, after all of them are drawn — so they are written once, later, from the
+    // pixels that actually ship.
     const framesDir = raw.direction === "single" ? framesRoot : path.join(framesRoot, raw.direction);
     await mkdir(framesDir, { recursive: true });
     const frameFiles: string[] = [];
-    for (const frame of composed.frames) {
-      const name = raw.direction === "single"
-        ? `${stem}-f${String(frame.index).padStart(2, "0")}.png`
-        : `${stem}-${raw.direction}-f${String(frame.index).padStart(2, "0")}.png`;
-      const file = path.join(framesDir, name);
-      await writeFile(file, await encodePng(frame.image));
-      frameFiles.push(file);
-    }
 
     const drawnFrames = composed.frames.filter((frame) => frame.box !== null);
     return {
@@ -383,6 +418,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       cleaned: raw.cleaned,
       slice: raw.slice,
       spread: raw.spread,
+      regrid: raw.regrid,
       composed,
       frames: composed.frames,
       consistency: frameConsistency(drawnFrames.map((frame) => frame.image)),
@@ -430,11 +466,6 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
     const framesDir = path.join(framesRoot, pair.to);
     await mkdir(framesDir, { recursive: true });
     const frameFiles: string[] = [];
-    for (const frame of mirroredFrames) {
-      const file = path.join(framesDir, `${stem}-${pair.to}-f${String(frame.index).padStart(2, "0")}.png`);
-      await writeFile(file, await encodePng(frame.image));
-      frameFiles.push(file);
-    }
     const loop = loopFacts(mirroredFrames.filter((frame) => frame.box !== null).map((frame) => frame.image));
     const mirroredOutliers = frameOutliers(mirroredFrames);
     sheets.set(pair.to, {
@@ -448,6 +479,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
       cleaned: from.cleaned,
       slice: from.slice,
       spread: from.spread,
+      regrid: from.regrid,
       composed: from.composed,
       frames: mirroredFrames,
       consistency: from.consistency,
@@ -466,6 +498,30 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
   const ordered: DrawnSheet[] = order
     .map((one) => sheets.get(one))
     .filter((one): one is DrawnSheet => one !== undefined);
+
+  // --- one palette for the run, then the frames are written ---------------------------------
+  const paletteColors = Number(req.palette ?? 0);
+  let shared: PaletteFacts | null = null;
+  if (paletteColors >= 2) {
+    const drawn = ordered.flatMap((one) => one.frames.filter((frame) => frame.box !== null));
+    const mapped = sharePalette(drawn.map((frame) => frame.image), paletteColors);
+    // The frames are shared objects: writing the mapped pixels back into them is what makes the atlas,
+    // the GIF previews and the files on disk the same image.
+    drawn.forEach((frame, i) => {
+      const next = mapped.frames[i];
+      if (next !== undefined) frame.image = next;
+    });
+    shared = mapped.facts;
+  }
+  for (const one of ordered) {
+    for (const frame of one.frames) {
+      const prefix = one.direction === "single" ? "" : `${one.direction}-`;
+      const name = `${stem}-${prefix}f${String(frame.index).padStart(2, "0")}.png`;
+      const file = path.join(one.framesDir, name);
+      await writeFile(file, await encodePng(frame.image));
+      one.frameFiles.push(file);
+    }
+  }
 
   // --- sheets, atlases, previews ---------------------------------------------------------
   const sheetFiles: string[] = [];
@@ -739,6 +795,7 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
         harmonize: targetHeight === undefined || first === undefined
           ? null
           : { targetHeight, source: first.direction },
+        palette: shared,
       }),
     );
     files.push(reportFile);
@@ -816,6 +873,10 @@ export async function generateSpriteSheet(req: SpriteSheetRequest): Promise<Spri
         targetHeight: targetHeight ?? null,
         source: targetHeight === undefined ? null : first.direction,
       },
+      regrid: ordered
+        .filter((one) => one.regrid !== null)
+        .map((one) => ({ direction: one.direction, requested: one.regrid!.requested, detected: one.regrid!.detected })),
+      palette: shared,
       calls,
     },
     warnings,

@@ -28,6 +28,7 @@ import {
   frameOutliers,
   contactSheet,
   decodePng,
+  detectColumns,
   encodePng,
   frameConsistency,
   flipHorizontal,
@@ -45,6 +46,7 @@ import {
   stemFor,
   type Decoded,
 } from "../src/core/sheet.js";
+import { sharePalette } from "../src/core/palette.js";
 
 interface Check {
   name: string;
@@ -491,6 +493,76 @@ async function main(): Promise<number> {
     }
     check("gif: frames of different sizes are refused, not padded silently", gifMismatch);
 
+    // --- grid detection -------------------------------------------------------------------
+    // 一张 5 列的图，按 4 列去切：真实的千问返回就是这样，第 2 帧里会切进半个邻居。
+    const fiveAcross = (cols: number): Decoded => {
+      const cell = 40;
+      const image: Decoded = { data: new Uint8Array(cols * cell * 2 * cell * 4), width: cols * cell, height: 2 * cell };
+      for (let row = 0; row < 2; row++) {
+        for (let col = 0; col < cols; col++) {
+          // 每个格子里一个 20x28 的方块，左右各留 10px 空气。
+          for (let y = row * cell + 6; y < row * cell + 34; y++) {
+            for (let x = col * cell + 10; x < col * cell + 30; x++) {
+              image.data[(y * image.width + x) * 4 + 3] = 255;
+            }
+          }
+        }
+      }
+      return image;
+    };
+    check("grid: a sheet drawn five across is counted as five, not as the four asked for",
+      detectColumns(fiveAcross(5), 2).count === 5, JSON.stringify(detectColumns(fiveAcross(5), 2).perRow));
+    check("grid: a sheet that obeyed the grid is counted as it was asked",
+      detectColumns(fiveAcross(4), 2).count === 4, JSON.stringify(detectColumns(fiveAcross(4), 2).perRow));
+    check("grid: an empty sheet reports no figures rather than one",
+      detectColumns({ data: new Uint8Array(40 * 40 * 4), width: 40, height: 40 }, 2).count === 0);
+    const speck = fiveAcross(3);
+    speck.data[((10 * speck.width) + 2) * 4 + 3] = 255; // 一个孤立的脏点
+    check("grid: one stray pixel does not become a figure",
+      detectColumns(speck, 2).count === 3, JSON.stringify(detectColumns(speck, 2).perRow));
+
+    // --- shared palette -------------------------------------------------------------------
+    const gradient = (offset: number): Decoded => {
+      // 3x3,每格一个近似色：模拟模型画出来的渐变，两帧的同一部位差一点点。
+      const image: Decoded = { data: new Uint8Array(9 * 4), width: 3, height: 3 };
+      for (let p = 0; p < 9; p++) {
+        image.data[p * 4] = 100 + p * 3 + offset;
+        image.data[p * 4 + 1] = 120 + p * 2;
+        image.data[p * 4 + 2] = 160 + p;
+        image.data[p * 4 + 3] = 255;
+      }
+      return image;
+    };
+    const shared = sharePalette([gradient(0), gradient(1)], 4);
+    check("palette: one palette for the run, capped at what was asked",
+      shared.palette.length <= 4 && shared.palette.length >= 2 && shared.facts.colors === shared.palette.length,
+      `${shared.facts.colors} of ${shared.facts.requested} asked`);
+    const coloursOf = (frame: Decoded): Set<number> =>
+      new Set([...Array(9)].map((_, p) =>
+        (((frame.data[p * 4] ?? 0) << 16) | ((frame.data[p * 4 + 1] ?? 0) << 8) | (frame.data[p * 4 + 2] ?? 0))));
+    const union = new Set([...coloursOf(shared.frames[0]!), ...coloursOf(shared.frames[1]!)]);
+    check("palette: every frame is mapped onto the same colours, not each its own",
+      union.size === shared.palette.length && union.size <= 4, `${union.size} colours across both frames`);
+    check("palette: it says how many colours it started from, and how far pixels moved",
+      shared.facts.before === 18 && shared.facts.movedFraction > 0 && shared.facts.maxShift > 0 && shared.facts.frames === 2,
+      JSON.stringify(shared.facts));
+    const holed: Decoded = { data: new Uint8Array(4 * 4), width: 2, height: 2 };
+    holed.data[0] = 200; // 像素 0：透明，但 rgb 有值（干净器留下的边缘色）
+    holed.data[3] = 0;
+    holed.data[4] = 150;
+    holed.data[7] = 255;
+    const withHole = sharePalette([holed], 8);
+    check("palette: a transparent pixel stays transparent, and its rgb is left as it was",
+      (withHole.frames[0]?.data[3] ?? -1) === 0 && (withHole.frames[0]?.data[0] ?? -1) === 200 &&
+        (withHole.frames[0]?.data[7] ?? -1) === 255);
+    let tooFew = false;
+    try {
+      sharePalette([tile(9)], 1);
+    } catch {
+      tooFew = true;
+    }
+    check("palette: asking for one colour is refused, not silently rounded up", tooFew);
+
     // --- engine table ---------------------------------------------------------------------
     const engine = buildEngineAtlas({
       image: "x-atlas.png",
@@ -526,6 +598,7 @@ async function main(): Promise<number> {
       normalize: "height",
       calls: 3,
       harmonize: { targetHeight: 20, source: "down" },
+      palette: { requested: 24, colors: 24, before: 1832, movedFraction: 0.412, maxShift: 21, frames: 32 },
       warnings: ["整批的一句话"],
       files: ["a-atlas.png"],
       directions: [
@@ -572,6 +645,12 @@ async function main(): Promise<number> {
     check("report: an outlier frame is named with both sizes",
       /离群帧：第 4 帧 6×20（本方向中位 12×20，narrow）/.test(report));
     check("report: a repaired frame says what it held", /已修补：frame 4 held frame 1/.test(report));
+    check("report: the palette section says one palette for the whole run, not one per frame",
+      /## 色板/.test(report) && /整批 32 帧共用一套 24 色色板/.test(report) &&
+        report.indexOf("## 色板") < report.indexOf("## 跨方向一致性"));
+    check("report: the palette section says what it cost the pixels, and that alpha was left alone",
+      /原图有 1832 种颜色/.test(report) && /41.2% 的不透明像素/.test(report) && /单通道最大位移 21\/255/.test(report) &&
+        /alpha 为 0 的像素一个没动/.test(report));
 
     // --- naming ---------------------------------------------------------------------------
     check("stem: separators and control characters are stripped",

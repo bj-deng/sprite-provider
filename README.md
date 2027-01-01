@@ -11,11 +11,11 @@
 | 工具 | 它做什么 | 走哪条路 |
 |---|---|---|
 | `generate_image` | 一张图：文生图 / 图生图，透明通道实测后写盘 | 模型服务卡片（千问、豆包、OpenAI 兼容） |
-| `generate_sprite_sheet` | 一次调用得到**可用的**精灵图集：切格、清背景、对齐基线、归一尺寸、出 atlas + JSON + GIF 预览 + 测量报告；给 `directions` 就出**四方向整套**（朝右由朝左镜像，不多花一次调用） | 同上 |
+| `generate_sprite_sheet` | 一次调用得到**可用的**精灵图集：按画出**实际的列数**切格、清背景、对齐基线、归一尺寸、整批共用一套色板，出 atlas + JSON + GIF 预览 + 测量报告；给 `directions` 就出**四方向整套**（朝右由朝左镜像，不多花一次调用） | 同上 |
 | `list_image_providers` | 注册表的实时能力表（谁支持透明、图生图、seed、批量） | 不计费 |
 | `sprite_gen_cli` | 调用仓库内的 Python CLI，跑原生工具未覆盖的能力：色度键透明、朝向校验、`compose-atlas`、`cutout` 等。`--provider` 指定后端，名字不在注册表里时在启动子进程前就拒绝并列出可选项 | 八个 provider；千问的 Key 自动注入 `DASHSCOPE_API_KEY` |
 
-每个返回值里的每个数字都是**量出来的**：空格数、裁切数、对齐前后的基线漂移、被清成 alpha 0 的像素数、缩放因子、帧间轮廓重叠、循环首尾闭合与逐帧步进。做不到的事情它写"做不到"。详见 [docs/sprite-sheet.md](docs/sprite-sheet.md)。
+每个返回值里的每个数字都是**量出来的**：空格数、裁切数、对齐前后的基线漂移、被清成 alpha 0 的像素数、缩放因子、帧间轮廓重叠、循环首尾闭合与逐帧步进、整批用了几种颜色、模型实际画了几列。做不到的事情它写"做不到"。详见 [docs/sprite-sheet.md](docs/sprite-sheet.md)。
 
 ## 配置（有两条路，任选）
 
@@ -59,11 +59,11 @@ dsh plugin --profile desktop add file:C:\path\to\sprite-provider   # 1. 装包
 | 检查 | 结果 |
 |---|---|
 | `npm run check:plumbing` | 67/67，离线 |
-| `npm run check:dsh` | 97/97：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘；另断言 CLI 段进 patch、`--provider` 名单与前置拒绝、每个卡的按钮在自己的卡里回报结果 |
-| `npm run check:sheet` | 93/93：合成图里埋已知空格、已知裁切、已知高度差、已知细长离群帧；两张大图各自缩放到同一个目标身高 |
+| `npm run check:dsh` | 103/103：假端点回一张带面纱的 3×3 图集，工具必须切、清、对齐、写 16 个文件；四方向那轮还断言「四个方向同一个身高」「报告有跨方向表」；假 `connection.fetch` 会拒绝同一路径的二次注册，并断言「保存」真的落到磁盘；另断言 CLI 段进 patch、`--provider` 名单与前置拒绝、每个卡的按钮在自己的卡里回报结果；`palette: 6` 的整批只剩 6 色；请求 2 列而画了 3 列时按 3 列切并把这句写进 warnings |
+| `npm run check:sheet` | 104/104：合成图里埋已知空格、已知裁切、已知高度差、已知细长离群帧；两张大图各自缩放到同一个目标身高；一张画成 5 列的图必须被数成 5 列、一个孤立脏点不算一帧；两帧渐变经一套色板后只剩 ≤N 色，且透明像素一个没动 |
 | `npm run check:settings` | 61/61：设置优先级、保存是合并、坏文件不崩、Key 只在页面显示掩码、CLI 区块往返 |
 | `npm run check:cli` | 37/37：用 `node` 冒充解释器，断言参数是一个个数组元素（不过 shell）、退出码/超时/stderr 透传、目录 diff 与 alpha 实测、八个 provider 名与 `--provider=` 写法；本机有能 `import sprite_gen` 的 Python 时再跑一遍真实 `capabilities` |
-| 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；单图与图生图亦通 |
+| 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；`palette: 24` 把 35,585 色压到 24 色且 alpha 不动；模型明明画了 5 列时按 5 列切（`regrid` 记名）；单图与图生图亦通 |
 | DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；会话里让模型自己调 `sprite_gen_cli gen --provider qwen` 出一条 1024×1024 立绘（40 秒）；设置页在 GUI 里改字段、点保存，`~/.dsh/sprite-provider.config.json` 真的写出来，Key 打码；「测试连接」「检测 CLI」的结果显示在各自卡片内 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 

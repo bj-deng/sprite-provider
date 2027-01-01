@@ -7,7 +7,7 @@
  *
  * `DASHSCOPE_API_KEY=sk-... npm run verify:sheet -- --frames 8 --frameSize 128`
  * `... -- --directions 4 --name knight-4way` draws a four-way set (one billed call per facing).
- * `... -- --repair` holds a neighbour frame where one measures as an outlier; `--no-harmonize` turns
+ * `... -- --palette 24` maps the whole run onto one 24-colour palette; `-- --repair` holds a neighbour frame where one measures as an outlier; `--no-harmonize` turns
  * off the shared ink height that keeps the four facings the same size.
  */
 import path from "node:path";
@@ -47,6 +47,7 @@ async function main(): Promise<number> {
     ...(argv.includes("--no-engine") ? { engineJson: false } : {}),
     ...(argv.includes("--no-harmonize") ? { harmonize: false } : {}),
     ...(argv.includes("--repair") ? { repairOutliers: true } : {}),
+    ...(arg("palette", "0") === "0" ? {} : { palette: Number(arg("palette", "0")) }),
   });
 
   const m = result.measurements;
@@ -69,6 +70,16 @@ async function main(): Promise<number> {
   if (result.contact !== null) console.log(`contact: ${result.contact}`);
   console.log(`calls billed: ${m.calls}`);
   if (m.batch.harmonize) console.log(`size: every facing normalized to ${m.batch.targetHeight}px ink height (from ${m.batch.source})`);
+  for (const one of m.regrid) {
+    console.log(`regrid: ${one.direction} drew ${one.detected.join("/")} per row, not ${one.requested} — sliced by what was drawn`);
+  }
+  if (m.palette !== null) {
+    console.log(
+      `palette: ${m.palette.frames} frames on ${m.palette.colors} colours (asked ${m.palette.requested}) — ` +
+        `${m.palette.before} colours in, ${(m.palette.movedFraction * 100).toFixed(1)}% of pixels moved, ` +
+        `worst single-channel shift ${m.palette.maxShift}/255`,
+    );
+  }
   if (m.outliers.length > 0) {
     console.log(`outlier frames: ${m.outliers.map((one) => `${one.direction}_${one.index}(${one.kind})`).join(", ")}`);
   }

@@ -52,6 +52,8 @@ export interface ReportInput {
   warnings: string[];
   /** Set when the batch forced every facing onto one ink height. */
   harmonize: { targetHeight: number; source: string } | null;
+  /** Set when the whole run was mapped onto one palette. */
+  palette: { requested: number; colors: number; before: number; movedFraction: number; maxShift: number; frames: number } | null;
 }
 
 const percent = (value: number): string => `${(value * 100).toFixed(value < 0.01 ? 2 : 1)}%`;
@@ -146,6 +148,17 @@ export function buildSheetReport(input: ReportInput): string {
       for (const warning of direction.warnings) lines.push(`- ${warning}`);
       lines.push("");
     }
+  }
+
+  if (input.palette !== null) {
+    const one = input.palette;
+    lines.push("## 色板", "");
+    lines.push(
+      `- 整批 ${one.frames} 帧共用一套 ${one.colors} 色色板（要求 ${one.requested} 色以内）。`,
+      `- 原图有 ${one.before} 种颜色；${percent(one.movedFraction)} 的不透明像素被改到最近邻色，单通道最大位移 ${one.maxShift}/255。`,
+      "- 透明度不变：alpha 为 0 的像素一个没动，所以帧的轮廓与对齐不受影响。",
+      "",
+    );
   }
 
   if (input.directions.length > 1) {

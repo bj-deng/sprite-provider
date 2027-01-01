@@ -291,6 +291,7 @@ interface SheetArgs {
   engineJson?: boolean;
   harmonize?: boolean;
   repairOutliers?: boolean;
+  palette?: number;
 }
 
 /** The canonical value `generate_sprite_sheet` answers: files, plus what was measured about them. */
@@ -319,6 +320,8 @@ interface SheetValue {
   gifs: string[];
   /** Set when every facing was normalized onto one ink height. */
   batch: string;
+  /** Set when the run was mapped onto one palette, written as "24 colours for 32 frames, ...". */
+  palette: string;
   /** Frames that did not measure like their own facing, written as "walk_3(narrow)". */
   outlierFrames: string[];
   report: string;
@@ -818,6 +821,13 @@ export function apply(ctx: Context, config: Config): void {
                 "the frame closest to the sheet's own median, and name every replacement in the report. Default false: " +
                 "the measurement is reported either way, pixels change only when asked.",
             },
+            palette: {
+              type: "number",
+              description:
+                "Cap colours in the whole run. Every drawn frame of every facing is mapped onto one palette derived " +
+                "from all of them, alpha untouched, so the facings keep the same shades. 16–32 suits pixel art; " +
+                "default 0, which keeps the model's gradients.",
+            },
           },
           required: ["prompt", "provider"],
         },
@@ -870,6 +880,7 @@ export function apply(ctx: Context, config: Config): void {
               },
               gifs: { type: "array", items: { type: "string" } },
               batch: { type: "string" },
+              palette: { type: "string" },
               outlierFrames: { type: "array", items: { type: "string" } },
               report: { type: "string" },
               engineJson: { type: "string" },
@@ -897,6 +908,7 @@ export function apply(ctx: Context, config: Config): void {
               "directions",
               "gifs",
               "batch",
+              "palette",
               "outlierFrames",
               "report",
               "engineJson",
@@ -921,6 +933,7 @@ export function apply(ctx: Context, config: Config): void {
                   ]
                 : []),
               ...(value.batch === "" ? [] : [`  size: ${value.batch}`]),
+              ...(value.palette === "" ? [] : [`  palette: ${value.palette}`]),
               ...(value.outlierFrames.length === 0
                 ? []
                 : [`  outlier frames: ${value.outlierFrames.join(", ")} — a sliver mid-cycle; set repairOutliers to hold a neighbour`]),
@@ -957,6 +970,7 @@ export function apply(ctx: Context, config: Config): void {
               ...(args.engineJson === undefined ? {} : { engineJson: args.engineJson }),
               ...(args.harmonize === undefined ? {} : { harmonize: args.harmonize }),
               ...(args.repairOutliers === undefined ? {} : { repairOutliers: args.repairOutliers }),
+              ...(args.palette === undefined ? {} : { palette: args.palette }),
               ...(outputDirFor(args.outputDir, current) === undefined
                 ? {}
                 : { outputDir: outputDirFor(args.outputDir, current) }),
@@ -997,6 +1011,9 @@ export function apply(ctx: Context, config: Config): void {
               outlierFrames: result.measurements.outliers.map((one) =>
                 one.direction === "single" ? `frame ${one.index}(${one.kind})` : `${one.direction}_${one.index}(${one.kind})`,
               ),
+              palette: result.measurements.palette === null
+                ? ""
+                : `${result.measurements.palette.colors} colours for ${result.measurements.palette.frames} frames, from ${result.measurements.palette.before} down; ${(result.measurements.palette.movedFraction * 100).toFixed(1)}% of pixels moved, at most ${result.measurements.palette.maxShift}/255`,
               report: result.report ?? "",
               engineJson: result.engineJson ?? "",
               calls: result.measurements.calls,
