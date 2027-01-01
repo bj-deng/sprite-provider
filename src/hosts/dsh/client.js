@@ -139,7 +139,7 @@ window.__ModuleLoader__.load({
         flex: "1 1 auto",
         minWidth: 0,
       },
-      chevron: { fontSize: "11px", color: C.dim, width: "9px" },
+      chevron: { fontSize: "9px", color: C.dim, width: "10px" },
       cardTitle: { fontSize: "13px", fontWeight: 600 },
       cardSub: { fontSize: "12px", color: C.dim },
       badge: { fontSize: "11.5px", whiteSpace: "nowrap" },
@@ -391,7 +391,7 @@ window.__ModuleLoader__.load({
               title: expanded ? "收起" : "展开",
               onClick: () => setOpenProv({ ...openProv, [one.id]: !expanded }),
               children: [
-                jsx("span", { style: S.chevron, children: expanded ? "▾" : "▸" }),
+                jsx("span", { style: S.chevron, children: expanded ? "▼" : "▶" }),
                 jsx("span", { style: S.cardTitle, children: one.label }),
                 jsx("span", { style: S.cardSub, children: one.sub }),
               ],
@@ -506,7 +506,7 @@ window.__ModuleLoader__.load({
                     title: expanded ? "收起" : "展开",
                     onClick: () => setOpen({ ...open, [key]: !expanded }),
                     children: [
-                      jsx("span", { style: S.chevron, children: expanded ? "▾" : "▸" }),
+                      jsx("span", { style: S.chevron, children: expanded ? "▼" : "▶" }),
                       jsx("span", { style: S.cardTitle, children: title }),
                     ],
                   }),
