@@ -278,7 +278,7 @@ async function main(): Promise<number> {
     const unknownProvider = config({ providers: ["nope"] });
     check(
       "config: an unknown provider cannot reach the registry",
-      !badProviderRefused && !unknownProvider.providers.includes("nope") && unknownProvider.providers.length === 3,
+      !badProviderRefused && !(unknownProvider.providers as string[]).includes("nope") && unknownProvider.providers.length === 3,
       unknownProvider.providers.join(","),
     );
 

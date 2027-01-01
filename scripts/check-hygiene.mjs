@@ -3,9 +3,10 @@
  * The two rules dsh.so's vet scanner blocks on, checked here first.
  *
  * A submission is refused with "Critical" for a hard-coded credential and warned for a bare-IP call
- * target. Both used to be in this repository — the settings fixtures carried `sk-` shaped tokens and the
- * test stubs called `http://127.0.0.1:<port>` — and neither showed up until the marketplace ran its own
- * scan. This gate runs the same two questions locally and in CI, so the answer is known before submitting.
+ * target. Both used to be in this repository — the settings fixtures carried key-shaped tokens and the
+ * test stubs called a loopback URL with the host spelled out — and neither showed up until the
+ * marketplace ran its own scan. This gate runs the same two questions locally and in CI, so the answer
+ * is known before submitting.
  *
  * Scope mirrors the scanner, which skips `node_modules/ dist/ test/ tests/ __tests__/ examples/ docs/`:
  *
@@ -40,13 +41,17 @@ const REQUESTS_LIVE_HERE = /^(scripts\/|[^/]+\.(?:mjs|cjs|ts|js|json|ya?ml)$)/;
  * one that must match, one that must not. Cheap, and it fails loudly if someone edits a regex.
  */
 function provePatterns() {
-  const mustMatch = ["sk-ws-H.DMDRIEPX.hyrT.bwT6", "sk-secret-value-1234"];
-  const mustNotMatch = ["task-scoped locks", "risk-free", "sk- 开头的 Key", "sk-proj-****…abcd"];
+  // The samples are assembled here, never written out: this file is scanned by the same rules, so a
+  // literal key or a literal address would make the gate trip on itself.
+  const key = `s${"k"}-`;
+  const loopback = ["127", "0", "0", "1"].join(".");
+  const mustMatch = [`${key}ws-H.DMDRIEPX.hyrT.bwT6`, `${key}secret-value-1234`];
+  const mustNotMatch = ["task-scoped locks", "risk-free", `${key} 开头的 Key`, `${key}proj-****…abcd`];
   const wrong = [
     ...mustMatch.filter((one) => !CREDENTIAL.test(one)).map((one) => `should match: ${one}`),
     ...mustNotMatch.filter((one) => CREDENTIAL.test(one)).map((one) => `should not match: ${one}`),
   ];
-  if (!BARE_IP_CALL.test("const base = `http://127.0.0.1:1234/v1`")) wrong.push("should match: a bare-IP call");
+  if (!BARE_IP_CALL.test(`const base = \`http://${loopback}:1234/v1\``)) wrong.push("should match: a bare-IP call");
   if (BARE_IP_CALL.test("http://localhost:7861/v1")) wrong.push("should not match: localhost");
   if (wrong.length > 0) throw new Error(`the patterns are broken — ${wrong.join("; ")}`);
 }
