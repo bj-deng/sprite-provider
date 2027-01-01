@@ -272,7 +272,15 @@ async function main(): Promise<number> {
     } catch {
       badProviderRefused = true;
     }
-    check("config: an unknown provider is refused", badProviderRefused);
+    // A name the plugin cannot answer for never reaches the registry: withDefaults drops it and falls
+    // back to the providers it does know, because an empty list would be read as "none". Nothing throws —
+    // a hand-edited profile must not be able to stop a tool call.
+    const unknownProvider = config({ providers: ["nope"] });
+    check(
+      "config: an unknown provider cannot reach the registry",
+      !badProviderRefused && !unknownProvider.providers.includes("nope") && unknownProvider.providers.length === 3,
+      unknownProvider.providers.join(","),
+    );
 
     // 2. apply registers the tools a model would see.
     clear();

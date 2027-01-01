@@ -400,9 +400,9 @@ export async function runSpriteGen(
  * "transparent" (qwen's own `gen` reports 90% of a still in that band, and this plugin's alpha floor is
  * 16); alpha 255 is ink. Reporting one number would let a still that is 90% veil read as "opaque".
  *
- * `sharp` is imported here and not at the top of this file on purpose: `core/settings.ts` imports this
- * module for the CLI defaults, and the settings page must still load on a machine where the native
- * image library is missing — a page you cannot open cannot fix anything.
+ * No image library is imported here, native or otherwise: `core/settings.ts` imports this module for
+ * the CLI defaults, so the settings page has to load on a machine that has nothing installed — a page
+ * you cannot open cannot fix anything.
  */
 export interface AlphaMeasurement {
   hasAlpha: boolean;
