@@ -10,7 +10,7 @@
  *
  * `npm run check:dsh`
  */
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
@@ -19,8 +19,17 @@ import { fileURLToPath } from "node:url";
 
 import sharp from "sharp";
 
-import type { Context } from "@deepseek-ai/cordis";
-import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
+import type { ToolDefinition as HostToolDefinition } from "@deepseek-ai/dsh-tools";
+
+import type { ToolDefinition } from "../src/core/tool-def.js";
+
+/**
+ * Compile-time only: what this package hands `ctx.tools.register` must still be the shape the host's
+ * registry declares. Deleting `dsh-tools` from devDependencies makes this line fail rather than silently
+ * letting the two drift; the package itself never imports it at runtime.
+ */
+const assertStillHostShaped: (ours: ToolDefinition) => HostToolDefinition = (ours) => ours;
+void assertStillHostShaped;
 
 import dshSpriteProvider, {
   Config,
@@ -28,10 +37,23 @@ import dshSpriteProvider, {
   name as pluginName,
   registerProviders,
   type Config as PluginConfig,
+  type Context,
 } from "../src/hosts/dsh/index.js";
 import { clear, list } from "../src/core/registry.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+/** Every file under `dir`, recursively. */
+async function walk(dir: string): Promise<string[]> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files: string[] = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...(await walk(full)));
+    else files.push(full);
+  }
+  return files;
+}
 
 interface Registered {
   definition: ToolDefinition;
@@ -74,6 +96,54 @@ async function transparentPng(): Promise<Buffer> {
   return sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
 }
 
+/**
+ * A sheet the way the live model answers it: one figure per cell, feet on the cell's bottom edge, and
+ * a near-transparent veil (alpha 5) over the whole canvas instead of alpha 0 — the two things the
+ * sheet pipeline exists to fix. Answering at the requested size lets the tool's own grid maths run.
+ */
+async function veiledSheet(width: number, height: number, cols: number, rows: number, veil = 5): Promise<Buffer> {
+  const raw = Buffer.alloc(width * height * 4);
+  const cellW = Math.floor(width / cols);
+  const cellH = Math.floor(height / rows);
+  for (let p = 0; p < width * height; p += 1) {
+    const i = p * 4;
+    raw[i] = 255;
+    raw[i + 1] = 255;
+    raw[i + 2] = 255;
+    raw[i + 3] = veil;
+  }
+  for (let row = 0; row < rows; row += 1) {
+    for (let col = 0; col < cols; col += 1) {
+      const w = Math.round(cellW * 0.4);
+      const h = Math.round(cellH * 0.5);
+      const x0 = col * cellW + Math.round((cellW - w) / 2);
+      const y0 = (row + 1) * cellH - Math.round(cellH * 0.1) - h;
+      for (let y = y0; y < y0 + h; y += 1) {
+        for (let x = x0; x < x0 + w; x += 1) {
+          const i = (y * width + x) * 4;
+          raw[i] = 70;
+          raw[i + 1] = 90;
+          raw[i + 2] = 120;
+          raw[i + 3] = 255;
+        }
+      }
+    }
+  }
+  return sharp(raw, { raw: { width, height, channels: 4 } }).png().toBuffer();
+}
+
+/** The `size` a request asked for, so the fake answers a sheet the tool can actually cut. */
+function sizeOf(body: Buffer): { width: number; height: number } {
+  try {
+    const parsed = JSON.parse(body.toString("utf8")) as { size?: string };
+    const match = /^(\d+)x(\d+)$/.exec(parsed.size ?? "");
+    if (match !== null) return { width: Number(match[1]), height: Number(match[2]) };
+  } catch {
+    // fall through to the plain answer
+  }
+  return { width: 24, height: 24 };
+}
+
 function readBody(req: IncomingMessage): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -98,10 +168,14 @@ async function main(): Promise<number> {
   let calls = 0;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     void (async () => {
-      await readBody(req);
+      const body = await readBody(req);
       calls += 1;
+      const wanted = sizeOf(body);
+      // Only the sheet check asks for 96x96; every other request gets the plain transparent icon, so the
+      // generate_image assertions keep testing transparency rather than the sheet fixture.
+      const answer = wanted.width === 96 ? await veiledSheet(wanted.width, wanted.height, 3, 3) : png;
       res.writeHead(200, { "content-type": "application/json" });
-      res.end(JSON.stringify({ created: 1, data: [{ b64_json: png.toString("base64") }] }));
+      res.end(JSON.stringify({ created: 1, data: [{ b64_json: answer.toString("base64") }] }));
     })();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -187,6 +261,107 @@ async function main(): Promise<number> {
     check("render: names the file", text.includes(String(value.files[0])), text);
     check("render: says transparency", text.includes("transparent: yes"));
 
+    // 4b. generate_sprite_sheet: the fake endpoint draws a veiled 3x3 sheet, the tool has to cut,
+    // floor and align it. Every number asserted below came out of the pixels.
+    const sheetTool = byName.get("generate_sprite_sheet");
+    check("registers generate_sprite_sheet", sheetTool !== undefined, [...byName.keys()].join(","));
+    if (!sheetTool) throw new Error("generate_sprite_sheet was not registered");
+    const sheetParams = sheetTool.parameters as {
+      required?: string[];
+      properties?: Record<string, { enum?: string[]; type?: string; items?: { type?: string } }>;
+    };
+    check("sheet: prompt and provider required",
+      sheetParams.required?.includes("prompt") === true && sheetParams.required?.includes("provider") === true);
+    check("sheet: the alignment choices are the three declared",
+      JSON.stringify(sheetParams.properties?.["align"]?.enum ?? []) ===
+        JSON.stringify(["bottom-centroid", "bbox-center", "none"]),
+      JSON.stringify(sheetParams.properties?.["align"]?.enum));
+    check("sheet: the action scripts are offered as an enum",
+      JSON.stringify(sheetParams.properties?.["action"]?.enum ?? []) ===
+        JSON.stringify(["walk", "run", "idle", "attack", "jump", "cast"]),
+      JSON.stringify(sheetParams.properties?.["action"]?.enum));
+    check("sheet: anchor is a boolean", sheetParams.properties?.["anchor"]?.type === "boolean");
+    check("sheet: poses is a string array",
+      sheetParams.properties?.["poses"]?.type === "array" && sheetParams.properties?.["poses"]?.items?.type === "string");
+    check("sheet: normalize offers height or none",
+      JSON.stringify(sheetParams.properties?.["normalize"]?.enum ?? []) === JSON.stringify(["height", "none"]));
+
+    const sheetValue = (await sheetTool.execute(
+      {
+        prompt: "一个骑士的行走循环，正侧面",
+        provider: "openai-compatible",
+        frames: 9,
+        cols: 3,
+        rows: 3,
+        frameSize: 32,
+        size: "96x96",
+        name: "knight-walk",
+      },
+      exec,
+    )) as {
+      files: string[];
+      sheet: string;
+      frames: string[];
+      atlas: string;
+      atlasJson: string;
+      frameSize: number;
+      grid: { cols: number; rows: number; frames: number };
+      cellsWithArt: number;
+      emptyCells: number[];
+      clippedCells: number[];
+      scale: number;
+      baselineSpread: number;
+      veilFraction: number;
+      warnings: string[];
+    };
+    check("sheet: 3x3 cut into nine frames",
+      sheetValue.grid.cols === 3 && sheetValue.grid.rows === 3 && sheetValue.frames.length === 9,
+      JSON.stringify(sheetValue.grid));
+    check("sheet: every cell has art", sheetValue.cellsWithArt === 9 && sheetValue.emptyCells.length === 0,
+      `${sheetValue.cellsWithArt} art, empty ${sheetValue.emptyCells.join(",") || "-"}`);
+    check("sheet: the veil is measured and floored", sheetValue.veilFraction > 0.5,
+      `${(sheetValue.veilFraction * 100).toFixed(1)}%`);
+    check("sheet: the frames land on one ground line", sheetValue.baselineSpread === 0, String(sheetValue.baselineSpread));
+    check("sheet: a sheet folder is written, frames included",
+      sheetValue.files.length === 13, `${sheetValue.files.length} files`);
+    check("sheet: the atlas JSON sits beside the atlas",
+      sheetValue.atlasJson.endsWith("-atlas.json") &&
+        sheetValue.atlasJson.replace(/-atlas\.json$/, "-atlas.png") === sheetValue.atlas);
+    check("sheet: named by the caller", sheetValue.sheet.includes("knight-walk"), sheetValue.sheet);
+
+    const cleaned = await sharp(sheetValue.sheet).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    check("sheet: the cleaned file's background is really alpha 0", cleaned.data[3] === 0, String(cleaned.data[3]));
+    const cleanedMeta = await sharp(sheetValue.sheet).metadata();
+    check("sheet: the request asked for the size the plan chose",
+      cleanedMeta.width === 96 && cleanedMeta.height === 96, `${cleanedMeta.width}x${cleanedMeta.height}`);
+    const frameMeta = await sharp(sheetValue.frames[0] ?? "").metadata();
+    check("sheet: each frame is the export canvas", frameMeta.width === 32 && frameMeta.height === 32,
+      `${frameMeta.width}x${frameMeta.height}`);
+    const atlasMeta = await sharp(sheetValue.atlas).metadata();
+    check("sheet: the atlas is one row of frames", atlasMeta.width === 32 * 9 && atlasMeta.height === 32,
+      `${atlasMeta.width}x${atlasMeta.height}`);
+    const atlasJson = JSON.parse(await readFile(sheetValue.atlasJson, "utf8")) as {
+      frames: Array<{ name: string; x: number; width: number; ok: boolean }>;
+      generator: { provider: string; prompt: string };
+      sheet: { cols: number; rows: number; frames: number };
+    };
+    check("sheet: the rect table lists every frame with a stride of one canvas",
+      atlasJson.frames.length === 9 && atlasJson.frames[1]?.x === 32 && atlasJson.frames.every((one) => one.ok),
+      JSON.stringify(atlasJson.frames.slice(0, 2)));
+    check("sheet: the rect table records what drew it",
+      atlasJson.generator.provider === "openai-compatible" && atlasJson.generator.prompt.includes("3 列"));
+    check("sheet: the grid it was asked for is recorded",
+      atlasJson.sheet.cols === 3 && atlasJson.sheet.rows === 3 && atlasJson.sheet.frames === 9);
+
+    const sheetRendered = sheetTool.output.render({ prompt: "x", provider: "openai-compatible" }, sheetValue) as Array<{
+      type: string;
+      text?: string;
+    }>;
+    const sheetText = sheetRendered[0]?.text ?? "";
+    check("sheet render: names the grid and the frames", /9 frames cut from a 3x3 sheet/.test(sheetText), sheetText);
+    check("sheet render: says the frames with art", sheetText.includes("frames with art: 9/9"), sheetText);
+    check("sheet render: states the ground line it achieved", sheetText.includes("ground line: 31"), sheetText);
+
     // 5. The capability list is what the registry says, not a second table.
     const listTool = byName.get("list_image_providers");
     if (!listTool) throw new Error("list_image_providers was not registered");
@@ -215,7 +390,52 @@ async function main(): Promise<number> {
     check("missing key: the tool fails with the provider's own code", said.includes("missing-credential"), said);
     check("missing key: no request made", calls === before, String(calls));
 
-    // 7. The host file never builds a request: no fetch, no vendor call, no provider transport import.
+    // 7. The package itself is loadable by a profile: a `main`, a bundle patch, and a patch that inserts
+    //    this very package under the plugin's own id. A DSH profile reads exactly these three fields.
+    const manifest = JSON.parse(await readFile(path.join(HERE, "..", "package.json"), "utf8")) as {
+      name: string;
+      main?: string;
+      exports?: Record<string, string>;
+      files?: string[];
+      dsh?: { bundle?: { patch?: string } };
+    };
+    const patchText = await readFile(path.join(HERE, "..", "cordis.patch.yml"), "utf8");
+    check("package: main is the built plugin", manifest.main === "./dist/hosts/dsh/index.js", manifest.main);
+    check("package: exports the plugin entry", manifest.exports?.["."] === manifest.main);
+    check("package: ships its bundle patch", manifest.dsh?.bundle?.patch === "./cordis.patch.yml");
+    check("package: the patch is packaged", manifest.files?.includes("cordis.patch.yml") === true);
+    check("package: the build is packaged", manifest.files?.includes("dist") === true);
+    check("patch: inserts this package under the plugin id",
+      new RegExp(`id:\\s*${pluginName}\\n\\s*name:\\s*${manifest.name}`).test(patchText));
+    check("patch: carries no credential",
+      !/sk-|api[_-]?key:\s*["']?[A-Za-z0-9]/.test(patchText.replace(/ApiKey: ""/g, "")));
+
+    // 8. Nothing this package ships imports a host package at runtime. A plugin is mounted out of the
+    //    profile's node_modules, where `@deepseek-ai/*` does not resolve; only npm-published leaves do.
+    const allowedBare = new Set(["@deepseek-ai/schemastery", "sharp"]);
+    const offenders: string[] = [];
+    for (const dir of ["core", "hosts"]) {
+      for (const file of await walk(path.join(HERE, "..", "src", dir))) {
+        if (!file.endsWith(".ts")) continue;
+        // `import type` is erased by the compiler, so it never reaches the profile's module graph.
+        const text = (await readFile(file, "utf8")).replace(/import\s+type\s+\{[^}]*\}\s+from\s+"[^"]+";?/g, "");
+        for (const match of text.matchAll(/from\s+"([^"]+)"/g)) {
+          const specifier = match[1] ?? "";
+          if (specifier.startsWith(".") || specifier.startsWith("node:")) continue;
+          if (allowedBare.has(specifier)) continue;
+          offenders.push(`${path.relative(path.join(HERE, ".."), file)}: ${specifier}`);
+        }
+      }
+    }
+    check("runtime imports: npm-published leaves only", offenders.length === 0, offenders.join(", "));
+    const manifestDeps = Object.keys((JSON.parse(await readFile(path.join(HERE, "..", "package.json"), "utf8")) as { dependencies: Record<string, string> }).dependencies);
+    check(
+      "runtime imports: every bare import is a declared dependency",
+      [...allowedBare].every((one) => manifestDeps.includes(one)),
+      manifestDeps.join(","),
+    );
+
+    // 9. The host file never builds a request: no fetch, no vendor call, no provider transport import.
     const host = await readFile(path.join(HERE, "..", "src", "hosts", "dsh", "index.ts"), "utf8");
     check("host: no fetch(", !/\bfetch\s*\(/.test(host));
     check("host: no vendor address", !/https?:\/\/(?!127\.0\.0\.1)/.test(host));

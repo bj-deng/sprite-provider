@@ -1,4 +1,4 @@
-# The DSH plugin — `generate_image` as a DeepSeek Harness tool
+# The DSH plugin — image generation as DeepSeek Harness tools
 
 `src/hosts/dsh/index.ts` is a cordis plugin that puts the UniImage provider layer into the DeepSeek
 Harness. It is a **host**, and that is the whole point of it: it reads credentials from a DSH config and
@@ -12,7 +12,7 @@ imports a provider transport — so a new provider reaches DSH without touching 
 | `name` | `dsh-sprite-provider` |
 | `inject` | `["tools"]` — `ctx.tools` must exist before a tool can be registered |
 | `Config` | a `@deepseek-ai/schemastery` schema, filling every default below |
-| `apply(ctx, config)` | registers the providers, then the two tools through `ctx.effect(() => ctx.tools.register(...))` |
+| `apply(ctx, config)` | registers the providers, then the three tools through `ctx.effect(() => ctx.tools.register(...))` |
 | default | the same four as an object, for a host that does not load named exports |
 
 Real signatures used here (`@deepseek-ai/dsh-tools@0.4.0-rc.2`, `@deepseek-ai/cordis@4.3.0`):
@@ -45,7 +45,7 @@ Rules the config keeps:
   registers three providers and only uses one never fails on the other two.
 - **`providers` is a real choice**: an empty or unknown list is refused at load, not silently widened.
 
-## The two tools
+## The three tools
 
 **`generate_image`** — parameters: `prompt` (required), `provider` (required, one of the three), `transparent`,
 `size`, `model`, `referenceImage`, `outputDir`. Returns a canonical object
@@ -57,21 +57,33 @@ A failure is one line carrying the provider's own code, e.g.
 `generate_image failed — missing-credential: qwen: no API key. Set DASHSCOPE_API_KEY …`. The provider error
 reaches the model intact instead of being flattened into "something went wrong".
 
+**`generate_sprite_sheet`** — an animation sheet, cut and repaired. Parameters: `prompt` (required),
+`provider` (required), `frames` (default 8), `layout`, `cols`, `rows`, `frameSize` (default 128), `margin`,
+`align`, `action` (`walk|run|idle|attack|jump|cast`, a pose script named cell by cell), `poses`, `anchor`
+(draw the character first, then use it as the reference: two billed calls), `normalize` (`height` evens out
+frames drawn at different sizes), `alphaFloor`, `defringe`, `size`, `model`, `referenceImage`, `outputDir`,
+`name`, `contact`. Returns `{ files, sheet, frames, atlas, atlasJson, frameSize, provider, model, grid,
+cellsWithArt, bottoms, overlap, emptyCells, clippedCells, scale, baselineSpread, veilFraction, warnings }`.
+
+The work it does is in `src/core/sheet.ts` and `src/core/sheet-run.ts`, not in the host: the host only
+registers the tool and hands the arguments over. [sprite-sheet.md](sprite-sheet.md) owns the contracts.
+
 **`list_image_providers`** — the registry's own capability table (name, transparency, image-to-image, seed,
 batch), so a model can pick a provider before it spends anything. It reads `resolve()`/`list()`, so it never
 drifts from what is actually registered.
 
 ## Verification
 
-`npm run check:dsh` — 24 checks, no DSH process, no key, no network beyond loopback:
+`npm run check:dsh` — 61 checks, no DSH process, no key, no network beyond loopback:
 
 | Group | What it pins |
 |---|---|
 | config | the schema fills the defaults; the three providers are the default; an unknown provider is refused |
-| registration | both tools register, `prompt`/`provider` are required, the provider enum is exactly the three, the registry holds all three |
+| registration | all three tools register, `prompt`/`provider` are required, the provider enum is exactly the three, the registry holds all three |
 | a model call | `generate_image.execute(...)` against a loopback compatible endpoint writes a real RGBA PNG under the configured `outputDir`, with one HTTP request made |
 | render + list | the canonical value renders the file path and the measured transparency; `list_image_providers` returns the registry's capabilities |
 | refusals | a missing key fails with `missing-credential` and sends **no** request |
+| the sheet tool | the fake endpoint answers a veiled 3x3 sheet at the requested size; the tool cuts it into nine frames, floors the veil, lands one ground line, writes 13 files, a 288x32 atlas and a rect table, and renders the grid it achieved |
 | the boundary | the host source contains no `fetch(`, no vendor address and no provider-transport import |
 
 **What it does not prove:** that `pnpm dsh web --patch` lists `generate_image` in a real DSH's tool picker.

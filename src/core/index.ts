@@ -20,6 +20,13 @@ export {
   SERVER_DEFAULT_MODEL,
 } from "./providers/openai-compatible.js";
 export * from "./openai-shaped.js";
+export * from "./sheet.js";
+export { generateSpriteSheet } from "./sheet-run.js";
+export type {
+  SpriteSheetMeasurement,
+  SpriteSheetRequest,
+  SpriteSheetResult,
+} from "./sheet-run.js";
 
 export interface BootstrapOptions {
   /** Settings for the Qwen provider (a host's config panel fills these in). */

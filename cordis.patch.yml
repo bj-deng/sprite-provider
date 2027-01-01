@@ -1,0 +1,22 @@
+# This package is a DeepSeek Harness *bundle*: one patch entry that inserts the
+# plugin itself, with defaults a profile can override by id.
+#
+# No credential lives here. Leave a key empty and the provider reads its own
+# environment variable at call time (DASHSCOPE_API_KEY, ARK_API_KEY,
+# OPENAI_COMPAT_API_KEY), or override this entry by id in the profile's own
+# cordis.patch.yml.
+- insert:
+    - id: dsh-sprite-provider
+      name: sprite-provider
+      config:
+        providers:
+          - qwen
+          - doubao
+          - openai-compatible
+        dashscopeApiKey: ""
+        doubaoApiKey: ""
+        openaiCompatibleBaseUrl: ""
+        openaiCompatibleApiKey: ""
+        openaiCompatibleModel: ""
+        outputDir: ""
+        timeoutMs: 0

@@ -12,12 +12,17 @@ export interface RequestOptions {
   headers?: Record<string, string>;
   /** Default 180s: image endpoints legitimately take a while. */
   timeoutMs?: number;
-  /** Extra attempts after the first. Default 1, and only for retryable failures. */
+  /** Extra attempts after the first. Default 2, and only for retryable failures. */
   retries?: number;
 }
 
 const DEFAULT_TIMEOUT_MS = 180_000;
-const DEFAULT_RETRIES = 1;
+/**
+ * Two extra attempts. An image endpoint answers 503 for upstream hiccups that clear in seconds
+ * (measured on the qwen endpoint: the same request that failed twice came back on the next try), and a
+ * sheet is two calls, so one hiccup should not throw away the whole run.
+ */
+const DEFAULT_RETRIES = 2;
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -84,7 +89,8 @@ async function postWithRetry<T>(
   let last: ProviderError | undefined;
 
   for (let attempt = 0; attempt <= retries; attempt += 1) {
-    if (attempt > 0) await sleep(700 * attempt);
+    // 700ms, then 2.1s: enough for an upstream restart, short enough not to look hung.
+    if (attempt > 0) await sleep(700 * 3 ** (attempt - 1));
     try {
       return await requestOnce<T>(url, makeInit, opts, timeoutMs);
     } catch (err) {

@@ -1,0 +1,119 @@
+# Sprite sheets — one model call, then measured repair
+
+An image model draws a *picture* of a sprite sheet, not a sheet. Told "a 3x3 walk cycle, transparent
+background, here is a knight", `qwen-image-3.5` answers a grid whose cells are a few pixels off, whose
+"transparent" background is a near-zero veil, and whose frames each sit on their own baseline. On
+2027-01-01, on the live endpoint, the same 3x3 sheet measured:
+
+| What was asked | What came back |
+|---|---|
+| `alpha 0` outside the subject | **83%** of the canvas at alpha **4–7**; **0.00%** at alpha 0 (11 pixels) |
+| one ground line | frame bottoms spread **27px** over a 341px cell |
+| frames of equal size | heights 242–261px, widths 109–140px |
+| nine cells of one character | nine drawings of it: silhouettes 0.33–0.44 overlap |
+
+So the pipeline measures and repairs, in this order, all deterministic:
+
+1. **`buildSheetPrompt`** — the ask plus the constraints a sheet needs stated mechanically: the exact
+   `cols x rows`, one character/camera/scale, feet on the cell's bottom edge, character height ≈65% of
+   the cell, alpha 0 everywhere else, and an explicit list of what not to draw (separators, labels,
+   numbers, borders, ground shadows). When a pose script applies, every cell's pose is named in order —
+   that is what turns a grid of drawings into a cycle.
+2. **`planSheetSize`** — the request size whose cells are as large as the endpoint allows. A 3x3 on
+   qwen is `2016x2016` (672px cells), not the endpoint's default `1024x1024` (341px cells). Sides are
+   multiples of 32, within the endpoint's 512–2048 range.
+3. **`cleanAlpha`** — floor alpha below `alphaFloor` (default 16) to 0 and zero its colour. `defringe`
+   additionally drops near-white, near-transparent edge pixels; it is **off by default and its count is
+   always reported**, because a light-coloured sprite has those pixels too.
+4. **`sliceSheet`** — cut the grid, and for every cell measure the ink box, coverage, and whether the ink
+   runs into the cell border (a frame the grid cut, or a character wider than a cell).
+5. **`composeFrames`** — crop each frame to its ink, scale with `nearest` (the only resample that keeps
+   pixel art readable), and put every frame on one canvas: same bottom line, anchored horizontally by the
+   ink centroid of the frame's lowest rows (`bottom-centroid`, the default: the foot it stands on, which
+   is what stops a walk from wobbling), the whole silhouette (`bbox-center`) or the model's own position
+   (`none`).
+   Scale: one factor for all frames, snapped to 1, 3/4, 2/3, 1/2, 1/3 … or 1/n below a quarter. With
+   `normalize: height` (the default) each frame is additionally scaled toward the sheet's *median* frame
+   height, bounded to 0.85–1.15 so a crouch still looks like a crouch, and bounded again by the canvas so
+   nothing is clipped silently.
+6. **`packAtlas` / `contactSheet`** — a one-row atlas, its JSON rect table, and a checkerboard contact
+   sheet so transparency and poses can be judged by eye.
+
+## Files written
+
+Everything lands in one folder, `<outputDir>/<name>/`:
+
+| File | What it is |
+|---|---|
+| `<name>-sheet.png` (`qwen-xxxx-1.png` etc.) | the raw answer, exactly as received (whatever the provider named it) |
+| `<name>-clean.png` | the same canvas with the background floored to alpha 0 |
+| `frames/<name>-f01.png` … | one PNG per frame, at the export canvas size |
+| `<name>-atlas.png` | all frames side by side in one row |
+| `<name>-atlas.json` | the rect table below |
+| `<name>-contact.png` | the checkerboard preview |
+
+`<name>-atlas.json`:
+
+```json
+{
+  "image": "knight-atlas.png",
+  "sheet": { "width": 1024, "height": 128, "cols": 4, "rows": 2, "frames": 8,
+             "source": { "file": "qwen-xxxx-1.png", "width": 2048, "height": 1024 } },
+  "frame": { "width": 128, "height": 128, "margin": 0, "scale": 0.333, "align": "bottom-centroid", "alphaFloor": 16 },
+  "frames": [
+    { "name": "f01", "index": 1, "x": 0, "y": 0, "width": 128, "height": 128,
+      "cell": { "row": 0, "col": 0 }, "ok": true, "clipped": false, "coverage": 0.175 }
+  ],
+  "generator": { "provider": "qwen", "model": "qwen-image-3.5", "prompt": "…" }
+}
+```
+
+`ok: false` is an empty cell — reported, never filled in.
+
+## What the result reports, and why
+
+| Number | Meaning |
+|---|---|
+| `cellsWithArt`, `emptyCells` | the sheet is missing frames |
+| `clippedCells` | the grid cut those frames, or the character is wider than a cell |
+| `baselineSpread` | frame bottoms' spread **before** alignment, measured as each frame's gap to its own cell's bottom (an absolute y would report one cell height of "drift" on a perfect sheet) |
+| `bottoms` | each frame's bottom ink row **after** alignment: one distinct value means one ground line |
+| `scales` | each frame's own factor; uneven values mean the frames came back at different sizes |
+| `veil` | the alpha histogram: `median`, `fraction`, `zeroFraction` (a genuinely cut-out sheet has most pixels at 0), `floored` |
+| `consistency` | pairwise silhouette overlap: `min`/`mean` over the whole frame (a *pose* number — a walk moves its legs), `bodyMin`/`bodyMean` over each frame's top 55% (an *identity* number) |
+
+A low whole-frame overlap is normal for a cycle and is **not** treated as a failure; the warning line
+fires only when frames barely resemble each other at all (< 0.32), and the honest verdict on poses is the
+contact sheet, which the model is told to look at.
+
+## Command line
+
+```
+DASHSCOPE_API_KEY=sk-... npm run verify:sheet -- --frames 8 --frameSize 128 --action walk --name knight
+```
+
+Flags: `--frames`, `--frameSize`, `--provider`, `--size`, `--action`, `--anchor`, `--normalize none|height`,
+`--name`, `--prompt`. Each run is one billed call (two with `--anchor`).
+
+Measured on the live endpoint, 2027-01-01, `--frames 8 --frameSize 128`:
+
+| Run | Size | Cells | Veil | Drift before | Scale | Overlap (pose / body) |
+|---|---|---|---|---|---|---|
+| free prompt, 8 frames | 2048x1024 | 8/8 | 70.8% @ α4 | 6px | 0.333 | 0.40 / — |
+| `--action walk` | 2048x1024 | 8/8 | 83.4% @ α5 | 32px | 0.333 | 0.41 / — |
+| `--action walk` | 1536x1024 | 8/8 | 82.8% @ α6 | 27px | 0.333 | 0.44 / 0.34 |
+| `--action walk --anchor` | 1536x1024 | 8/8 | 60.3% @ α1 | 21px | 0.300 | 0.33 / 0.22 |
+
+Every run landed 8/8 cells with art, none clipped, and one ground line after alignment. `--anchor`
+(one extra call: draw the character once, then use it as the sheet's reference) is what keeps the
+character identical across cells — in the contact sheets the anchored run is the same helmeted knight
+with a plume in all eight cells, while the text-only runs drift in helmet shape and body proportion.
+`2048x1024` also answered `HTTP 503` twice in a row at one point; the request retried and the sheet
+arrived, which is why the HTTP default is two retries with 0.7s/2.1s backoff.
+
+## Offline check
+
+`npm run check:sheet` — 50 checks, no key, no network. Synthetic sheets are drawn here with known
+rectangles: the veil at alpha 5, one cell knowingly empty, one figure knowingly wider than its cell,
+frames knowingly 33% apart in height. The pipeline has to find all of it, floor the veil, align the
+baselines, keep the frames on a pixel grid, and round-trip PNG without touching a pixel.

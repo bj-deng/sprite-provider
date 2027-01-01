@@ -4,25 +4,53 @@
   "private": true,
   "type": "module",
   "description": "UniImage: a multi-model image generation compatibility layer over the sprite-gen engine",
+  "main": "./dist/hosts/dsh/index.js",
+  "types": "./dist/hosts/dsh/index.d.ts",
+  "exports": {
+    ".": "./dist/hosts/dsh/index.js",
+    "./core": "./dist/core/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "verify:qwen": "tsx scripts/verify-qwen.ts",
     "check:plumbing": "tsx scripts/check-plumbing.ts",
     "verify:compat": "tsx scripts/verify-compat.ts",
-    "check:dsh": "tsx scripts/check-dsh.ts"
+    "check:dsh": "tsx scripts/check-dsh.ts",
+    "check:sheet": "tsx scripts/check-sheet.ts",
+    "verify:sheet": "tsx scripts/verify-sheet.ts"
   },
   "dependencies": {
-    "@deepseek-ai/cordis": "^4.3.0",
-    "@deepseek-ai/dsh-tools": "^0.4.0-rc.2",
+    "@deepseek-ai/schemastery": "^3.21.0",
     "sharp": "0.35.6"
   },
   "devDependencies": {
+    "@deepseek-ai/dsh-tools": "^0.4.0-rc.2",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2"
+  },
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "README.md",
+    "docs/dsh-plugin.md"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "image-generation",
+    "qwen",
+    "doubao"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
   }
 }
