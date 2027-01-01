@@ -245,6 +245,16 @@ async function main(): Promise<number> {
     check("registers list_image_providers", byName.has("list_image_providers"));
     check("providers bootstrapped into the registry", list().join(",") === "doubao,openai-compatible,qwen", list().join(","));
 
+    // The panel can only offer a vendor it can actually call. Read the card table out of the client
+    // bundle and compare it with the registry, so a UI card and an adapter cannot drift apart.
+    const clientSource = await readFile(path.join(HERE, "..", "src", "hosts", "dsh", "client.js"), "utf8");
+    const offered = [...clientSource.matchAll(/^\s{8}id: "([a-z-]+)",$/gm)].map((match) => match[1]).sort();
+    check(
+      "client panel offers exactly the implemented providers",
+      offered.join(",") === list().join(","),
+      "panel: " + offered.join(","),
+    );
+
     const generate = byName.get("generate_image");
     // `definition.parameters` is the model-facing JSON Schema the author DSL compiled to.
     const parameters = (generate?.parameters ?? {}) as {

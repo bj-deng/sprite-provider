@@ -109,12 +109,81 @@ window.__ModuleLoader__.load({
       },
       actions: { display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" },
       note: { fontSize: "12px", lineHeight: 1.55 },
+      head: {
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: "12px",
+        flexWrap: "wrap",
+        position: "sticky",
+        top: 0,
+        zIndex: 2,
+        padding: "10px 0",
+        background: "var(--dsh-bg, #fff)",
+        borderBottom: "1px solid " + C.line,
+      },
+      group: { display: "flex", flexDirection: "column", gap: "8px" },
+      groupTitle: { fontSize: "11.5px", fontWeight: 600, letterSpacing: ".06em", color: C.dim, textTransform: "uppercase" },
+      card: { border: "1px solid " + C.line, borderRadius: "10px", overflow: "hidden", background: "transparent" },
+      cardHead: { display: "flex", alignItems: "center", gap: "10px", padding: "9px 12px", flexWrap: "wrap" },
+      cardToggle: {
+        display: "flex",
+        alignItems: "baseline",
+        gap: "7px",
+        padding: 0,
+        border: "none",
+        background: "transparent",
+        color: C.fg,
+        cursor: "pointer",
+        textAlign: "left",
+        flex: "1 1 auto",
+        minWidth: 0,
+      },
+      chevron: { fontSize: "11px", color: C.dim, width: "9px" },
+      cardTitle: { fontSize: "13px", fontWeight: 600 },
+      cardSub: { fontSize: "12px", color: C.dim },
+      badge: { fontSize: "11.5px", whiteSpace: "nowrap" },
+      cardSwitch: { display: "flex", alignItems: "center", gap: "6px" },
+      cardBody: { display: "flex", flexDirection: "column", gap: "12px", padding: "2px 12px 13px" },
+      path: { fontSize: "11.5px", color: C.dim, wordBreak: "break-all", fontFamily: "ui-monospace, monospace" },
     };
 
+    // The three adapters `src/core/providers/` actually implements. A card can only exist here if the
+    // code behind it exists: the panel never offers a vendor it cannot call.
     const PROVIDERS = [
-      { id: "qwen", label: "千问（DashScope / qwen-image）" },
-      { id: "doubao", label: "豆包（Seedream，代码已写、未真机验证）" },
-      { id: "openai-compatible", label: "OpenAI 兼容端点（本机 SDXL 等）" },
+      {
+        id: "qwen",
+        slot: "qwen",
+        keysKey: "qwen",
+        label: "千问",
+        sub: "DashScope / qwen-image",
+        fallback: "qwen-image-3.5",
+        modelHint: "留空用默认 qwen-image-3.5",
+        urlHint: "留空用官方兼容模式地址",
+        keyPlaceholder: "粘贴 sk- 开头的 Key",
+      },
+      {
+        id: "doubao",
+        slot: "doubao",
+        keysKey: "doubao",
+        label: "豆包",
+        sub: "火山方舟 / Seedream",
+        fallback: "doubao-seedream-…",
+        modelHint: "留空用默认 Seedream 模型",
+        urlHint: "留空用官方 v3 地址",
+        keyPlaceholder: "粘贴方舟的 ARK Key",
+      },
+      {
+        id: "openai-compatible",
+        slot: "openaiCompatible",
+        keysKey: "openaiCompatible",
+        label: "OpenAI 兼容",
+        sub: "本机 SDXL、ComfyUI、自建网关",
+        fallback: "服务端自选",
+        modelHint: "留空让服务端自己选",
+        urlHint: "如 http://127.0.0.1:7861/v1",
+        keyPlaceholder: "本机一般随便填，如 local",
+      },
     ];
 
     const ACTIONS = [
@@ -169,6 +238,10 @@ window.__ModuleLoader__.load({
     function Panel() {
       const [draft, setDraft] = useState(null);
       const [keys, setKeys] = useState({ qwen: "", doubao: "", openaiCompatible: "" });
+      // Everything on the page is a foldable card. Groups start folded except the one you came for:
+      // the first provider is open, so a fresh install shows a Key box without hunting.
+      const [open, setOpen] = useState({ sheet: false, output: false, advanced: false });
+      const [openProv, setOpenProv] = useState({ qwen: true, doubao: false, "openai-compatible": false });
       const [busy, setBusy] = useState("");
       const [error, setError] = useState("");
       const [note, setNote] = useState("");
@@ -290,362 +363,389 @@ window.__ModuleLoader__.load({
         }
       };
 
-      const keyHint = (provider, stored) => {
-        const source = (draft.keySource && draft.keySource[provider]) || "none";
+      const enabledOf = (id) => (draft.providers || []).indexOf(id) !== -1;
+      const setEnabled = (id, on) =>
+        edit((next) => {
+          const list = (next.providers || []).filter((one) => one !== id);
+          next.providers = on ? list.concat([id]) : list;
+        });
+      const keyHint = (one) => {
+        const stored = draft[one.slot] && draft[one.slot].apiKey;
+        const source = (draft.keySource && draft.keySource[one.id]) || "none";
         if (stored) return "已保存：" + stored + "（" + (SOURCE_TEXT[source] || source) + "）";
         return "还没有 Key（" + (SOURCE_TEXT[source] || source) + "）";
       };
 
-      const checkBoxes = jsx("div", {
-        style: { display: "flex", flexDirection: "column", gap: "8px" },
-        children: PROVIDERS.map((one) =>
-          jsxs(
-            "label",
-            {
-              style: S.check,
+      // One card per provider, one card per group of settings. A card states its own condition on the
+      // header line, so the whole page can be read with everything folded: what is on, what is missing.
+      const providerCard = (one) => {
+        const slot = draft[one.slot] || {};
+        const enabled = enabledOf(one.id);
+        const expanded = !!openProv[one.id];
+        const summary = enabled ? "模型 " + (slot.model || one.fallback) : "未启用";
+        const header = jsxs("div", {
+          style: S.cardHead,
+          children: [
+            jsx("button", {
+              style: S.cardToggle,
+              title: expanded ? "收起" : "展开",
+              onClick: () => setOpenProv({ ...openProv, [one.id]: !expanded }),
+              children: [
+                jsx("span", { style: S.chevron, children: expanded ? "▾" : "▸" }),
+                jsx("span", { style: S.cardTitle, children: one.label }),
+                jsx("span", { style: S.cardSub, children: one.sub }),
+              ],
+            }),
+            jsx("span", { style: { ...S.badge, color: enabled ? C.good : C.dim }, children: summary }),
+            jsxs("label", {
+              style: S.cardSwitch,
               children: [
                 jsx("input", {
                   type: "checkbox",
-                  checked: (draft.providers || []).indexOf(one.id) !== -1,
-                  onChange: (event) => {
-                    const on = event.target.checked;
-                    edit((next) => {
-                      const list = (next.providers || []).filter((id) => id !== one.id);
-                      next.providers = on ? list.concat([one.id]) : list;
-                    });
-                  },
+                  checked: enabled,
+                  onChange: (event) => setEnabled(one.id, event.target.checked),
                 }),
-                jsx("span", { children: one.label }),
+                jsx("span", { style: S.caption, children: "启用" }),
               ],
-            },
-            one.id,
-          ),
-        ),
+            }),
+          ],
+        });
+        if (!expanded) return jsx("div", { style: S.card, children: header }, "p-" + one.id);
+        return jsx(
+          "div",
+          {
+            style: S.card,
+            children: [
+              header,
+              jsxs("div", {
+                style: S.cardBody,
+                children: [
+                  jsxs("div", {
+                    style: S.field,
+                    children: [
+                      jsx("label", { style: S.label, children: "API Key" }),
+                      jsx("input", {
+                        style: S.input,
+                        type: "password",
+                        autoComplete: "off",
+                        placeholder: slot.apiKey ? "留空 = 不改动" : one.keyPlaceholder,
+                        value: keys[one.keysKey],
+                        onChange: (event) => setKeys({ ...keys, [one.keysKey]: event.target.value }),
+                      }),
+                      jsx("span", { style: S.caption, children: keyHint(one) }),
+                    ],
+                  }),
+                  jsxs("div", {
+                    style: S.inline,
+                    children: [
+                      jsx(Field, {
+                        half: true,
+                        label: "模型",
+                        hint: one.modelHint,
+                        children: jsx("input", {
+                          style: S.input,
+                          placeholder: one.fallback,
+                          value: slot.model || "",
+                          onChange: (event) => edit((next) => (next[one.slot].model = event.target.value)),
+                        }),
+                      }),
+                      jsx(Field, {
+                        half: true,
+                        label: "端点（Base URL）",
+                        hint: one.urlHint,
+                        children: jsx("input", {
+                          style: S.input,
+                          placeholder: "https://…",
+                          value: slot.baseUrl || "",
+                          onChange: (event) => edit((next) => (next[one.slot].baseUrl = event.target.value)),
+                        }),
+                      }),
+                    ],
+                  }),
+                  jsx("div", {
+                    style: S.actions,
+                    children: jsx("button", {
+                      style: S.button,
+                      disabled: busy === "test-" + one.id,
+                      onClick: () => test(one.id),
+                      children: busy === "test-" + one.id ? "测试中…" : "测试连接",
+                    }),
+                  }),
+                ],
+              }),
+            ],
+          },
+          "p-" + one.id,
+        );
+      };
+
+      const sheetSummary =
+        String(draft.sheet.frames) +
+        " 帧 · " +
+        String(draft.sheet.frameSize) +
+        "px" +
+        (draft.sheet.action ? " · " + draft.sheet.action : " · 自由发挥") +
+        (draft.sheet.anchor ? " · anchor" : "");
+      const outputSummary =
+        (draft.outputDir || "（当前目录）/output") +
+        " · 超时 " +
+        (Number(draft.timeoutMs) ? draft.timeoutMs + "ms" : "模型默认");
+
+      const card = (key, title, summary, badgeColor, body) => {
+        const expanded = !!open[key];
+        return jsxs(
+          "div",
+          {
+            style: S.card,
+            children: [
+              jsxs("div", {
+                style: S.cardHead,
+                children: [
+                  jsx("button", {
+                    style: S.cardToggle,
+                    title: expanded ? "收起" : "展开",
+                    onClick: () => setOpen({ ...open, [key]: !expanded }),
+                    children: [
+                      jsx("span", { style: S.chevron, children: expanded ? "▾" : "▸" }),
+                      jsx("span", { style: S.cardTitle, children: title }),
+                    ],
+                  }),
+                  jsx("span", { style: { ...S.badge, color: badgeColor || C.dim }, children: summary }),
+                ],
+              }),
+              expanded ? jsx("div", { style: S.cardBody, children: body }) : null,
+            ],
+          },
+          "g-" + key,
+        );
+      };
+
+      const sheetBody = jsxs("div", {
+        style: S.cardBody,
+        children: [
+          jsx("div", {
+            style: S.caption,
+            children: "调用时没写这些参数，就用这里的值。一句话让它出图时，这些就是它的默认。",
+          }),
+          jsxs("div", {
+            style: S.inline,
+            children: [
+              jsx(Field, {
+                half: true,
+                label: "帧数",
+                children: jsx("input", {
+                  style: S.input,
+                  value: String(draft.sheet.frames),
+                  onChange: (event) => edit((next) => (next.sheet.frames = event.target.value)),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "单帧尺寸（像素）",
+                hint: "128 常规；256 大精灵",
+                children: jsx("input", {
+                  style: S.input,
+                  value: String(draft.sheet.frameSize),
+                  onChange: (event) => edit((next) => (next.sheet.frameSize = event.target.value)),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "动作脚本",
+                children: jsx("select", {
+                  style: S.input,
+                  value: draft.sheet.action,
+                  onChange: (event) => edit((next) => (next.sheet.action = event.target.value)),
+                  children: ACTIONS.map((one) => jsx("option", { value: one[0], children: one[1] }, one[0])),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "对齐方式",
+                children: jsx("select", {
+                  style: S.input,
+                  value: draft.sheet.align,
+                  onChange: (event) => edit((next) => (next.sheet.align = event.target.value)),
+                  children: [
+                    jsx("option", { value: "bottom-centroid", children: "bottom-centroid 贴地不抖" }, "a"),
+                    jsx("option", { value: "bbox-center", children: "bbox-center 整体居中" }, "b"),
+                    jsx("option", { value: "none", children: "none 保持原样" }, "c"),
+                  ],
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "缩放归一",
+                children: jsx("select", {
+                  style: S.input,
+                  value: draft.sheet.normalize,
+                  onChange: (event) => edit((next) => (next.sheet.normalize = event.target.value)),
+                  children: [
+                    jsx("option", { value: "height", children: "height 按中位身高统一" }, "a"),
+                    jsx("option", { value: "none", children: "none 同一比例" }, "b"),
+                  ],
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "透明阈值 alphaFloor",
+                hint: "≤ 这个值算背景，清零。默认 16",
+                children: jsx("input", {
+                  style: S.input,
+                  value: String(draft.sheet.alphaFloor),
+                  onChange: (event) => edit((next) => (next.sheet.alphaFloor = event.target.value)),
+                }),
+              }),
+            ],
+          }),
+          jsxs("div", {
+            style: { display: "flex", flexDirection: "column", gap: "8px" },
+            children: [
+              jsxs("label", {
+                style: S.check,
+                children: [
+                  jsx("input", {
+                    type: "checkbox",
+                    checked: !!draft.sheet.anchor,
+                    onChange: (event) => edit((next) => (next.sheet.anchor = event.target.checked)),
+                  }),
+                  jsxs("span", {
+                    children: [
+                      "先出角色设定图再出图集（anchor）",
+                      jsx("br", {}),
+                      jsx("span", {
+                        style: S.caption,
+                        children: "身份一致性最好，但一次图集 = 两次计费调用。",
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              jsxs("label", {
+                style: S.check,
+                children: [
+                  jsx("input", {
+                    type: "checkbox",
+                    checked: !!draft.sheet.defringe,
+                    onChange: (event) => edit((next) => (next.sheet.defringe = event.target.checked)),
+                  }),
+                  jsx("span", { children: "额外清掉「半透明 + 近白」的边缘像素（浅色精灵会误伤，默认关）" }),
+                ],
+              }),
+            ],
+          }),
+        ],
       });
 
+      const outputBody = jsxs("div", {
+        style: S.cardBody,
+        children: [
+          jsxs("div", {
+            style: S.inline,
+            children: [
+              jsx(Field, {
+                half: true,
+                label: "输出目录",
+                hint: "留空写到 <当前目录>/output",
+                children: jsx("input", {
+                  style: S.input,
+                  placeholder: "C:\\Users\\…\\Pictures\\uniimage",
+                  value: draft.outputDir,
+                  onChange: (event) => edit((next) => (next.outputDir = event.target.value)),
+                }),
+              }),
+              jsx(Field, {
+                half: true,
+                label: "单次请求超时（毫秒）",
+                hint: "0 = 用模型自带默认。一张大图常常一两分钟。",
+                children: jsx("input", {
+                  style: S.input,
+                  placeholder: "0",
+                  value: String(draft.timeoutMs),
+                  onChange: (event) => edit((next) => (next.timeoutMs = event.target.value)),
+                }),
+              }),
+            ],
+          }),
+        ],
+      });
+
+      const advancedBody = jsxs("div", {
+        style: S.cardBody,
+        children: [
+          jsx("div", {
+            style: S.caption,
+            children: "设置存在下面这个文件里（只有你这个账号能读）。环境变量里的 Key 随时可用，不受这里影响。",
+          }),
+          jsx("code", { style: S.path, children: draft.path }),
+          jsx("div", {
+            style: S.actions,
+            children: jsx("button", {
+              style: S.button,
+              disabled: busy === "clear",
+              onClick: async () => {
+                setBusy("clear");
+                setNote("");
+                try {
+                  setDraft(await writeConfig({ qwen: { apiKey: "" }, doubao: { apiKey: "" }, openaiCompatible: { apiKey: "" } }));
+                  setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+                  setNote("三个 Key 都清掉了（环境变量里的 Key 仍然可用）。");
+                } catch (err) {
+                  setError(err.message);
+                } finally {
+                  setBusy("");
+                }
+              },
+              children: "清除已保存的 Key",
+            }),
+          }),
+        ],
+      });
+
+      const onCount = (draft.providers || []).length;
       return jsxs("div", {
         style: S.wrap,
         children: [
           jsxs("div", {
-            style: S.section,
+            style: S.head,
             children: [
-              jsx("div", { style: S.title, children: "绘图模型" }),
-              jsx("div", { style: S.caption, children: "勾上哪个，工具就能用哪个。没勾的不会注册。" }),
-              checkBoxes,
-            ],
-          }),
-
-          jsxs("div", {
-            style: S.section,
-            children: [
-              jsx("div", { style: S.title, children: "千问（DashScope）" }),
               jsxs("div", {
-                style: S.field,
+                style: { display: "flex", flexDirection: "column", gap: "3px" },
                 children: [
-                  jsx("label", { style: S.label, children: "API Key" }),
-                  jsx("input", {
-                    style: S.input,
-                    type: "password",
-                    autoComplete: "off",
-                    placeholder: draft.qwen.apiKey ? "留空 = 不改动" : "粘贴 sk- 开头的 Key",
-                    value: keys.qwen,
-                    onChange: (event) => setKeys({ ...keys, qwen: event.target.value }),
-                  }),
-                  jsx("span", { style: S.caption, children: keyHint("qwen", draft.qwen.apiKey) }),
-                ],
-              }),
-              jsxs("div", {
-                style: S.inline,
-                children: [
-                  jsx(Field, {
-                    half: true,
-                    label: "模型",
-                    hint: "留空用默认 qwen-image-3.5",
-                    children: jsx("input", {
-                      style: S.input,
-                      placeholder: "qwen-image-3.5",
-                      value: draft.qwen.model,
-                      onChange: (event) => edit((next) => (next.qwen.model = event.target.value)),
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "端点（Base URL）",
-                    hint: "留空用官方兼容模式地址",
-                    children: jsx("input", {
-                      style: S.input,
-                      placeholder: "https://…/compatible-mode/v1",
-                      value: draft.qwen.baseUrl,
-                      onChange: (event) => edit((next) => (next.qwen.baseUrl = event.target.value)),
-                    }),
-                  }),
-                ],
-              }),
-              jsx("div", {
-                style: S.actions,
-                children: jsx("button", {
-                  style: S.button,
-                  disabled: busy === "test-qwen",
-                  onClick: () => test("qwen"),
-                  children: busy === "test-qwen" ? "测试中…" : "测试千问 Key",
-                }),
-              }),
-            ],
-          }),
-
-          jsxs("div", {
-            style: S.section,
-            children: [
-              jsx("div", { style: S.title, children: "OpenAI 兼容端点" }),
-              jsx("div", {
-                style: S.caption,
-                children: "本机 SDXL（http://127.0.0.1:7861/v1）之类，本地跑不花钱。",
-              }),
-              jsxs("div", {
-                style: S.inline,
-                children: [
-                  jsx(Field, {
-                    half: true,
-                    label: "Base URL",
-                    children: jsx("input", {
-                      style: S.input,
-                      placeholder: "http://127.0.0.1:7861/v1",
-                      value: draft.openaiCompatible.baseUrl,
-                      onChange: (event) => edit((next) => (next.openaiCompatible.baseUrl = event.target.value)),
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "模型",
-                    children: jsx("input", {
-                      style: S.input,
-                      placeholder: "留空让服务端自己选",
-                      value: draft.openaiCompatible.model,
-                      onChange: (event) => edit((next) => (next.openaiCompatible.model = event.target.value)),
-                    }),
-                  }),
-                ],
-              }),
-              jsxs("div", {
-                style: S.inline,
-                children: [
-                  jsx(Field, {
-                    half: true,
-                    label: "API Key",
-                    hint: keyHint("openai-compatible", draft.openaiCompatible.apiKey),
-                    children: jsx("input", {
-                      style: S.input,
-                      type: "password",
-                      autoComplete: "off",
-                      placeholder: draft.openaiCompatible.apiKey ? "留空 = 不改动" : "本机一般随便填，如 local",
-                      value: keys.openaiCompatible,
-                      onChange: (event) => setKeys({ ...keys, openaiCompatible: event.target.value }),
-                    }),
-                  }),
+                  jsx("div", { style: S.title, children: "精灵图 / UniImage" }),
                   jsx("div", {
-                    style: { ...S.half, justifyContent: "flex-end" },
-                    children: jsx("button", {
-                      style: S.button,
-                      disabled: busy === "test-openai-compatible",
-                      onClick: () => test("openai-compatible"),
-                      children: busy === "test-openai-compatible" ? "测试中…" : "测试端点",
-                    }),
-                  }),
-                ],
-              }),
-            ],
-          }),
-
-          jsxs("div", {
-            style: S.section,
-            children: [
-              jsx("div", { style: S.title, children: "输出与超时" }),
-              jsxs("div", {
-                style: S.inline,
-                children: [
-                  jsx(Field, {
-                    half: true,
-                    label: "输出目录",
-                    hint: "留空写到 <当前目录>/output",
-                    children: jsx("input", {
-                      style: S.input,
-                      placeholder: "C:\\Users\\…\\Pictures\\uniimage",
-                      value: draft.outputDir,
-                      onChange: (event) => edit((next) => (next.outputDir = event.target.value)),
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "单次请求超时（毫秒）",
-                    hint: "0 = 用模型自带默认。一张大图常常一两分钟。",
-                    children: jsx("input", {
-                      style: S.input,
-                      placeholder: "0",
-                      value: String(draft.timeoutMs),
-                      onChange: (event) => edit((next) => (next.timeoutMs = event.target.value)),
-                    }),
-                  }),
-                ],
-              }),
-            ],
-          }),
-
-          jsxs("div", {
-            style: S.section,
-            children: [
-              jsx("div", { style: S.title, children: "精灵图默认值" }),
-              jsx("div", {
-                style: S.caption,
-                children: "调用时没写这些参数，就用这里的值。一句话让它出图时，这些就是它的默认。",
-              }),
-              jsxs("div", {
-                style: S.inline,
-                children: [
-                  jsx(Field, {
-                    half: true,
-                    label: "帧数",
-                    children: jsx("input", {
-                      style: S.input,
-                      value: String(draft.sheet.frames),
-                      onChange: (event) => edit((next) => (next.sheet.frames = event.target.value)),
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "单帧尺寸（像素）",
-                    hint: "128 常规；256 大精灵",
-                    children: jsx("input", {
-                      style: S.input,
-                      value: String(draft.sheet.frameSize),
-                      onChange: (event) => edit((next) => (next.sheet.frameSize = event.target.value)),
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "动作脚本",
-                    children: jsx("select", {
-                      style: S.input,
-                      value: draft.sheet.action,
-                      onChange: (event) => edit((next) => (next.sheet.action = event.target.value)),
-                      children: ACTIONS.map((one) => jsx("option", { value: one[0], children: one[1] }, one[0])),
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "对齐方式",
-                    children: jsx("select", {
-                      style: S.input,
-                      value: draft.sheet.align,
-                      onChange: (event) => edit((next) => (next.sheet.align = event.target.value)),
-                      children: [
-                        jsx("option", { value: "bottom-centroid", children: "bottom-centroid 贴地不抖" }, "a"),
-                        jsx("option", { value: "bbox-center", children: "bbox-center 整体居中" }, "b"),
-                        jsx("option", { value: "none", children: "none 保持原样" }, "c"),
-                      ],
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "缩放归一",
-                    children: jsx("select", {
-                      style: S.input,
-                      value: draft.sheet.normalize,
-                      onChange: (event) => edit((next) => (next.sheet.normalize = event.target.value)),
-                      children: [
-                        jsx("option", { value: "height", children: "height 按中位身高统一" }, "a"),
-                        jsx("option", { value: "none", children: "none 同一比例" }, "b"),
-                      ],
-                    }),
-                  }),
-                  jsx(Field, {
-                    half: true,
-                    label: "透明阈值 alphaFloor",
-                    hint: "≤ 这个值算背景，清零。默认 16",
-                    children: jsx("input", {
-                      style: S.input,
-                      value: String(draft.sheet.alphaFloor),
-                      onChange: (event) => edit((next) => (next.sheet.alphaFloor = event.target.value)),
-                    }),
+                    style: S.caption,
+                    children: onCount + " 个绘图服务已启用 · 保存后下一次调用即生效，不用重启",
                   }),
                 ],
               }),
               jsxs("div", {
-                style: { display: "flex", flexDirection: "column", gap: "8px" },
+                style: S.actions,
                 children: [
-                  jsxs("label", {
-                    style: S.check,
-                    children: [
-                      jsx("input", {
-                        type: "checkbox",
-                        checked: !!draft.sheet.anchor,
-                        onChange: (event) => edit((next) => (next.sheet.anchor = event.target.checked)),
-                      }),
-                      jsxs("span", {
-                        children: [
-                          "先出角色设定图再出图集（anchor）",
-                          jsx("br", {}),
-                          jsx("span", {
-                            style: S.caption,
-                            children: "身份一致性最好，但一次图集 = 两次计费调用。",
-                          }),
-                        ],
-                      }),
-                    ],
+                  jsx("button", {
+                    style: S.primary,
+                    disabled: busy === "save",
+                    onClick: save,
+                    children: busy === "save" ? "保存中…" : "保存",
                   }),
-                  jsxs("label", {
-                    style: S.check,
-                    children: [
-                      jsx("input", {
-                        type: "checkbox",
-                        checked: !!draft.sheet.defringe,
-                        onChange: (event) => edit((next) => (next.sheet.defringe = event.target.checked)),
-                      }),
-                      jsx("span", { children: "额外清掉「半透明 + 近白」的边缘像素（浅色精灵会误伤，默认关）" }),
-                    ],
+                  jsx("button", {
+                    style: S.button,
+                    disabled: busy === "reload",
+                    onClick: async () => {
+                      setBusy("reload");
+                      setNote("");
+                      try {
+                        setDraft(await readConfig());
+                        setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
+                      } catch (err) {
+                        setError(err.message);
+                      } finally {
+                        setBusy("");
+                      }
+                    },
+                    children: "重新读取",
                   }),
                 ],
-              }),
-            ],
-          }),
-
-          jsxs("div", {
-            style: { ...S.actions, paddingTop: "4px" },
-            children: [
-              jsx("button", { style: S.primary, disabled: busy === "save", onClick: save, children: busy === "save" ? "保存中…" : "保存" }),
-              jsx("button", {
-                style: S.button,
-                disabled: busy === "reload",
-                onClick: async () => {
-                  setBusy("reload");
-                  setNote("");
-                  try {
-                    setDraft(await readConfig());
-                    setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-                  } catch (err) {
-                    setError(err.message);
-                  } finally {
-                    setBusy("");
-                  }
-                },
-                children: "重新读取",
-              }),
-              jsx("button", {
-                style: S.button,
-                disabled: busy === "clear",
-                onClick: async () => {
-                  setBusy("clear");
-                  setNote("");
-                  try {
-                    setDraft(await writeConfig({ qwen: { apiKey: "" }, doubao: { apiKey: "" }, openaiCompatible: { apiKey: "" } }));
-                    setKeys({ qwen: "", doubao: "", openaiCompatible: "" });
-                    setNote("三个 Key 都清掉了（环境变量里的 Key 仍然可用）。");
-                  } catch (err) {
-                    setError(err.message);
-                  } finally {
-                    setBusy("");
-                  }
-                },
-                children: "清除已保存的 Key",
               }),
             ],
           }),
@@ -657,12 +757,34 @@ window.__ModuleLoader__.load({
                 children: (tested.ok ? "✓ " : "✗ ") + tested.provider + "：" + tested.detail,
               })
             : null,
+
           jsxs("div", {
-            style: { ...S.caption, borderTop: "1px solid " + C.line, paddingTop: "10px" },
+            style: S.group,
             children: [
-              "设置存在 ",
-              jsx("code", { style: { fontSize: "11.5px" }, children: draft.path }),
-              "（只有你这个账号能读）。保存后下一次调用即生效，无需重启。",
+              jsx("div", { style: S.groupTitle, children: "模型服务" }),
+              jsx("div", {
+                style: S.caption,
+                children:
+                  "每个卡片是一个真实的适配器；没启用的不会注册给模型。这个仓库目前实现了三个——要加 Gemini、Flux 之类，得先有对应的适配器代码。",
+              }),
+              PROVIDERS.map(providerCard),
+            ],
+          }),
+
+          jsxs("div", {
+            style: S.group,
+            children: [
+              jsx("div", { style: S.groupTitle, children: "出图默认值" }),
+              card("sheet", "精灵图", sheetSummary, C.fg, sheetBody),
+              card("output", "输出与超时", outputSummary, C.dim, outputBody),
+            ],
+          }),
+
+          jsxs("div", {
+            style: S.group,
+            children: [
+              jsx("div", { style: S.groupTitle, children: "维护" }),
+              card("advanced", "Key 与配置文件", draft.path, C.dim, advancedBody),
             ],
           }),
         ],
