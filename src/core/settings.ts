@@ -235,7 +235,7 @@ export async function saveSettings(patch: unknown): Promise<SpriteSettings> {
   return resolveSettings(undefined, next);
 }
 
-/** `sk-ws-…wxyz`: six leading and four trailing characters, enough to recognise a key, never enough to use one. */
+/** `qwen-i…wxyz`: six leading and four trailing characters, enough to recognise a key, never enough to use one. */
 export function maskKey(key: string): string {
   const trimmed = (key ?? "").trim();
   if (!trimmed) return "";

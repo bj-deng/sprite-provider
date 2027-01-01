@@ -142,9 +142,11 @@ async function main(): Promise<number> {
   check("a save repairs a corrupt file", repaired.qwen.apiKey === "sk-after-corruption", repaired.qwen.apiKey);
 
   // --- a key never leaves the process unmasked ----------------------------------------------------
-  // The fixture is deliberately synthetic: a test must not carry even the prefix or suffix of a real key.
-  check("maskKey keeps the prefix and suffix only", maskKey("sk-ws-demo-0000-fixture-abcd0000wxyz") === "sk-ws-…wxyz",
-    maskKey("sk-ws-demo-0000-fixture-abcd0000wxyz"));
+  // The fixture is deliberately synthetic, and deliberately not shaped like a credential: a test must
+  // carry neither the prefix nor the suffix of a real key, and a string that looks like one makes every
+  // secret scanner downstream shout at the repository. maskKey does not care about the shape.
+  check("maskKey keeps the prefix and suffix only", maskKey("qwen-image-fixture-0000-abcd0000wxyz") === "qwen-i…wxyz",
+    maskKey("qwen-image-fixture-0000-abcd0000wxyz"));
   check("maskKey of a short key is opaque", maskKey("short") === "••••", maskKey("short"));
   check("maskKey of an empty key is empty", maskKey("") === "", JSON.stringify(maskKey("")));
 
