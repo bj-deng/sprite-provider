@@ -19,7 +19,7 @@
 
 ## 配置（有两条路，任选）
 
-**路一：插件页里填（推荐）。** 插件页 → `sprite-provider` → **设置**。页面按分组折叠：模型服务（每个适配器一张卡，勾「启用」才会注册给模型）、出图默认值（帧数、单帧尺寸、动作脚本、对齐、缩放归一、透明阈值、颜色数上限 `palette`——默认 0 不限制，像素风填 24，调用里传 `palette` 就以调用为准）、高级后端（sprite-gen CLI）、维护（Key 与配置文件）。字段提示写的是用途与默认值，每个卡的按钮在自己下方回报结果。保存在 `~/.dsh/sprite-provider.config.json`，Key 在页面上以 `sk-ws-….bwT6` 掩码回显，并标出来源（设置文件 / profile 配置 / 环境变量）。「测试连接」只校验端点与 Key，不出图。
+**路一：插件页里填（推荐）。** 插件页 → `sprite-provider` → **设置**。页面按分组折叠：模型服务（每个适配器一张卡，勾「启用」才会注册给模型）、出图默认值（帧数、单帧尺寸、动作脚本、对齐、缩放归一、透明阈值、颜色数上限 `palette`——默认 0 不限制，像素风填 24，调用里传 `palette` 就以调用为准）、高级后端（sprite-gen CLI）、维护（Key 与配置文件）。字段提示写的是用途与默认值，每个卡的按钮在自己下方回报结果。保存在 `~/.dsh/sprite-provider.config.json`，Key 在页面上以 `sk-ws-…wxyz` 这种形式掩码回显（前 6 位 + 后 4 位），并标出来源（设置文件 / profile 配置 / 环境变量）。「测试连接」只校验端点与 Key，不出图。
 
 **环境变量怎么读**：Key 先在进程自己的环境里找，找不到再读 Windows 用户环境（`HKCU\Environment`，也就是 `setx` 和「系统属性」写的那份）。所以刚设好 `DASHSCOPE_API_KEY` 不必重启：回到设置页点「重新读取」就生效。读的是变量的当前值，不写任何地方；非 Windows 平台只读进程环境。
 
@@ -70,7 +70,7 @@
 | 真机（千问 `qwen-image-3.5`） | 8 轮图集，每轮 8/8 格有内容、无裁切、对齐后单一地面线；四方向整套（down/left/right/up，right 由 left 镜像）3 次计费调用；`palette: 24` 把 35,585 色压到 24 色且 alpha 不动；模型明明画了 5 列时按 5 列切（`regrid` 记名）；单图与图生图亦通 |
 | DSH 真机 | 会话里一句话调起 `generate_sprite_sheet`，四方向整套跑通（32 帧 / 4 GIF / phaser 表 / 报告），Harness 侧自验 `right` 与 `left` 逐像素镜像一致；会话里让模型自己调 `sprite_gen_cli gen --provider qwen` 出一条 1024×1024 立绘（40 秒）；设置页在 GUI 里改字段、点保存，`~/.dsh/sprite-provider.config.json` 真的写出来，Key 打码；「测试连接」「检测 CLI」的结果显示在各自卡片内 |
 | 一键安装（本地目录 = 软链） | 0.8.0 去掉全部运行时依赖后在插件页装回：`v0.8.0`、组件运行中、四张设置卡照常渲染，**重启后**依然如此；「测试连接」回报 `✓ qwen：Key 已读到（环境变量 DASHSCOPE_API_KEY）；端点与 Key 都能用（模型 qwen-image-3.5）`。安装耗时按同一套 pnpm 复测：`Packages: +1`、`Done in 1.6s`（0.7.x 带 `sharp` 时是 `+3` / `24.2s`） |
-| Key 走环境变量，且设完不用重启 | `dashscopeApiKey: ""` + 用户级 `DASHSCOPE_API_KEY`：patch 文件里 `sk-ws-` 一处不剩；直接打 `GET /compatible-mode/v1/models` 返回 200；插件页按变量名回显来源；`~/.dsh/sprite-provider.config.json` 里不含 Key。再用「进程环境里没有这个变量」的 Harness 启动一次（`Start-Process` 前不注入），设置页仍显示来源、`loadQwenConfig()` 仍拿到 118 位的 Key —— 说明是从用户环境实时读到的，不是启动快照 |
+| Key 走环境变量，且设完不用重启 | `dashscopeApiKey: ""` + 用户级 `DASHSCOPE_API_KEY`：patch 文件里一个 Key 都不剩；直接打 `GET /compatible-mode/v1/models` 返回 200；插件页按变量名回显来源；`~/.dsh/sprite-provider.config.json` 里不含 Key。再用「进程环境里没有这个变量」的 Harness 启动一次（`Start-Process` 前不注入），设置页仍显示来源、`loadQwenConfig()` 仍拿到完整长度的 Key —— 说明是从用户环境实时读到的，不是启动快照 |
 | 豆包 Provider | **只写了代码，未真机验证**（没有 ARK Key） |
 
 ## 文档
