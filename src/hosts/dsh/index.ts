@@ -7,10 +7,10 @@
  * `ctx.tools` → `core/registry`.
  *
  * Load it as a cordis plugin (`name` / `inject` / `Config` / `apply` are also exported as a default
- * object, so `ctx.plugin(uniimage)` works too):
+ * object, so `ctx.plugin(dshSpriteProvider)` works too):
  *
  * ```yaml
- * - name: uniimage-dsh
+ * - name: dsh-sprite-provider
  *   config:
  *     providers: [qwen, doubao, openai-compatible]
  *     dashscopeApiKey: !!js process.env.DASHSCOPE_API_KEY   # or leave empty and set the variable
@@ -83,7 +83,7 @@ export const Config: Schema<Config> = Schema.object({
     .description("Per-request timeout in milliseconds; 0 keeps the provider default."),
 });
 
-export const name = "uniimage-dsh";
+export const name = "dsh-sprite-provider";
 /** `ctx.tools` must exist before the tools can be registered. */
 export const inject = ["tools"];
 
@@ -113,14 +113,9 @@ export function registerProviders(config: Partial<Config>): void {
     (PROVIDER_NAMES as readonly string[]).includes(one),
   );
   if (wanted.length === 0) {
-    throw new Error(`uniimage-dsh: no usable provider in config.providers; expected some of ${PROVIDER_NAMES.join(", ")}`);
+    throw new Error(`dsh-sprite-provider: no usable provider in config.providers; expected some of ${PROVIDER_NAMES.join(", ")}`);
   }
   const timeoutMs = config.timeoutMs && config.timeoutMs > 0 ? config.timeoutMs : undefined;
-  const outputDir = orUndefined(config.outputDir ?? "");
-  if (outputDir !== undefined) {
-    // One place decides where files go, and every provider reads it.
-    process.env["UNIIMAGE_OUTPUT_DIR"] = outputDir;
-  }
   bootstrap({
     providers: wanted,
     qwen: { apiKey: orUndefined(config.dashscopeApiKey ?? ""), timeoutMs },
@@ -290,7 +285,7 @@ export function apply(ctx: Context, config: Config): void {
   );
 }
 
-/** `ctx.plugin(uniimage)` — the same plugin as an object, for a host that does not load named exports. */
+/** `ctx.plugin(dshSpriteProvider)` — the same plugin as an object, for a host that does not load named exports. */
 export default { name, inject, Config, apply } satisfies {
   name: string;
   inject: string[];

@@ -22,7 +22,13 @@ import sharp from "sharp";
 import type { Context } from "@deepseek-ai/cordis";
 import type { ToolDefinition } from "@deepseek-ai/dsh-tools";
 
-import { Config, apply, registerProviders, type Config as PluginConfig } from "../src/hosts/dsh/index.js";
+import dshSpriteProvider, {
+  Config,
+  apply,
+  name as pluginName,
+  registerProviders,
+  type Config as PluginConfig,
+} from "../src/hosts/dsh/index.js";
 import { clear, list } from "../src/core/registry.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -100,9 +106,15 @@ async function main(): Promise<number> {
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`;
-  const workDir = await mkdtemp(path.join(os.tmpdir(), "uniimage-dsh-"));
+  const workDir = await mkdtemp(path.join(os.tmpdir(), "dsh-sprite-provider-"));
 
   try {
+    // 0. The plugin name is what a host's config has to say to load it, so it is pinned here.
+    check("plugin name", pluginName === "dsh-sprite-provider", pluginName);
+    check("default export carries the same name", dshSpriteProvider.name === pluginName, dshSpriteProvider.name);
+    check("default export injects tools", JSON.stringify(dshSpriteProvider.inject) === '["tools"]');
+    check("default export is the same apply", dshSpriteProvider.apply === apply && dshSpriteProvider.Config === Config);
+
     // 1. The config schema fills the defaults a loader would not spell out, and rejects a bad provider.
     const settings = config({
       openaiCompatibleBaseUrl: baseUrl,

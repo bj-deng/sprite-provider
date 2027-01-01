@@ -9,7 +9,7 @@ imports a provider transport — so a new provider reaches DSH without touching 
 
 | Export | Value |
 |---|---|
-| `name` | `uniimage-dsh` |
+| `name` | `dsh-sprite-provider` |
 | `inject` | `["tools"]` — `ctx.tools` must exist before a tool can be registered |
 | `Config` | a `@deepseek-ai/schemastery` schema, filling every default below |
 | `apply(ctx, config)` | registers the providers, then the two tools through `ctx.effect(() => ctx.tools.register(...))` |
@@ -23,7 +23,7 @@ output value plus a `render`, which is what this plugin does.
 ## Configuration
 
 ```yaml
-- name: uniimage-dsh
+- name: dsh-sprite-provider
   config:
     providers: [qwen, doubao, openai-compatible]
     dashscopeApiKey: ""            # empty: DASHSCOPE_API_KEY from the environment
