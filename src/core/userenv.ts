@@ -13,6 +13,8 @@
  */
 
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
 
 /** Where a value came from: the process it is running in, or the user environment behind it. */
 export type VariableFrom = "process" | "user" | "none";
@@ -20,6 +22,8 @@ export type VariableFrom = "process" | "user" | "none";
 export interface Variable {
   value: string;
   from: VariableFrom;
+  /** Why the user environment could not be read, when that is the reason there is no value. */
+  error?: string;
 }
 
 /** A reader for the user environment; the tests pass their own so no registry is touched. */
@@ -30,35 +34,53 @@ const USER_ENV_KEY = "HKCU\\Environment";
 /** The registry is read at most once per name per second: a page render asks for it several times. */
 const TTL_MS = 1000;
 
-const seen = new Map<string, { value: string; at: number }>();
+const seen = new Map<string, { value: string; error?: string; at: number }>();
 
 /**
- * The value of one variable in `HKCU\Environment`, or "".
+ * `reg.exe`, by absolute path.
+ *
+ * A GUI app started from a shortcut does not necessarily inherit the PATH a terminal has, so the bare
+ * name can fail with ENOENT where the same call succeeds from a shell — the kind of difference that
+ * turns "it works on my machine" into a support thread. The system directory comes from `SystemRoot`;
+ * the bare name stays as a last resort.
+ */
+function regExe(): string {
+  const root = process.env["SystemRoot"] ?? process.env["windir"] ?? "C:\\Windows";
+  const full = path.join(root, "System32", "reg.exe");
+  return existsSync(full) ? full : "reg";
+}
+
+/**
+ * The value of one variable in `HKCU\Environment`, or "" plus the reason.
  *
  * `reg query` rather than a registry module: it is present on every Windows install, needs no
  * dependency, and a key is plain ASCII. Failures (no reg, no value, a policy that blocks it) are
- * reported as "no value" — the caller then behaves as it did before this file existed.
+ * reported as "no value" with `error` filled in — the caller then behaves as it did before this file
+ * existed, but can say why.
  */
-function readUserRegistry(name: string): string {
-  if (process.platform !== "win32") return "";
+function readUserRegistry(name: string): { value: string; error?: string } {
+  if (process.platform !== "win32") return { value: "" };
   // The name travels as an argument to a fixed executable; keep it a name, not a flag or a path.
-  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return "";
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) return { value: "" };
   try {
-    const out = execFileSync("reg", ["query", USER_ENV_KEY, "/v", name], {
+    const out = execFileSync(regExe(), ["query", USER_ENV_KEY, "/v", name], {
       encoding: "utf8",
       timeout: 3000,
       windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
     const line = out.split(/\r?\n/).find((one) => /REG_(SZ|EXPAND_SZ)\b/i.test(one));
-    if (!line) return "";
+    if (!line) return { value: "" };
     const at = line.search(/REG_(SZ|EXPAND_SZ)\b/i);
-    return line
-      .slice(at)
-      .replace(/^REG_(SZ|EXPAND_SZ)\s+/i, "")
-      .replace(/\s+$/, "");
-  } catch {
-    return "";
+    return {
+      value: line
+        .slice(at)
+        .replace(/^REG_(SZ|EXPAND_SZ)\s+/i, "")
+        .replace(/\s+$/, ""),
+    };
+  } catch (err) {
+    const one = err as { code?: string; message?: string };
+    return { value: "", error: one.code ?? one.message ?? String(err) };
   }
 }
 
@@ -76,17 +98,21 @@ export function lookup(
   const snapshot = (env[name] ?? "").trim();
   if (snapshot) return { value: snapshot, from: "process" };
 
-  const read = options.readUser ?? readUserRegistry;
-  const at = options.now ?? Date.now();
-  const cached = options.readUser ? undefined : seen.get(name);
-  let value: string;
-  if (cached && at - cached.at < TTL_MS) {
-    value = cached.value;
-  } else {
-    value = read(name).trim();
-    if (!options.readUser) seen.set(name, { value, at });
+  if (options.readUser) {
+    const value = options.readUser(name).trim();
+    return value ? { value, from: "user" } : { value: "", from: "none" };
   }
-  return value ? { value, from: "user" } : { value: "", from: "none" };
+
+  const at = options.now ?? Date.now();
+  const cached = seen.get(name);
+  if (cached && at - cached.at < TTL_MS) {
+    if (cached.value) return { value: cached.value, from: "user" };
+    return cached.error ? { value: "", from: "none", error: cached.error } : { value: "", from: "none" };
+  }
+  const read = readUserRegistry(name);
+  seen.set(name, { value: read.value, error: read.error, at });
+  if (read.value) return { value: read.value, from: "user" };
+  return read.error ? { value: "", from: "none", error: read.error } : { value: "", from: "none" };
 }
 
 /** The value alone, for the callers that only need to know whether there is one. */

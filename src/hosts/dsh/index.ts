@@ -32,6 +32,7 @@ import Schema from "@deepseek-ai/schemastery";
 import { ProviderError } from "../../core/errors.js";
 import { loadOpenAICompatibleConfig, loadQwenConfig } from "../../core/config.js";
 import { probeModels } from "../../core/probe.js";
+import { lookup } from "../../core/userenv.js";
 import { bootstrap } from "../../core/index.js";
 import { defineTool, type ToolDefinition, type ToolExec } from "../../core/tool-def.js";
 import { ACTION_POSES, type ActionName } from "../../core/poses.js";
@@ -72,6 +73,7 @@ export interface Context {
 }
 import { list, resolve } from "../../core/registry.js";
 import {
+  keySource,
   loadSettings,
   publicSettings,
   providerFingerprint,
@@ -373,6 +375,33 @@ interface SettingsRoute {
   fetch: (request: { method?: string; json(): Promise<unknown> }) => Promise<unknown>;
 }
 
+/** The variable each provider falls back to, named the way the page names it. */
+const KEY_ENV_NAME: Record<ProviderName, string> = {
+  qwen: "DASHSCOPE_API_KEY",
+  doubao: "ARK_API_KEY",
+  "openai-compatible": "OPENAI_COMPAT_API_KEY",
+};
+
+/**
+ * Half of "测试连接": is there a key at all, and where did it come from.
+ *
+ * The button exists to answer one question — would a call work — and a call needs a key. So the answer
+ * leads with the key: read from this page, from the profile, or from the variable (which on Windows is
+ * read live, so a variable set a second ago counts). Only then does it go on to say whether the
+ * endpoint answered.
+ */
+function keyNote(settings: SpriteSettings, stored: unknown, provider: ProviderName): { found: boolean; note: string } {
+  const source = keySource(settings, stored, provider);
+  const env = KEY_ENV_NAME[provider];
+  if (source === "file") return { found: true, note: "Key 已读到（设置文件里填的）" };
+  if (source === "patch") return { found: true, note: "Key 已读到（profile 的配置里）" };
+  if (source === "environment") return { found: true, note: `Key 已读到（环境变量 ${env}）` };
+  // Nothing anywhere: say so, and say why the user environment could not be read if that is the reason.
+  const looked = lookup(env);
+  const why = looked.error ? `（读不到用户环境：${looked.error}）` : "";
+  return { found: false, note: `读不到 Key：设置页没填、profile 没配、环境变量 ${env} 也没有${why}` };
+}
+
 /**
  * The routes the settings page talks to: read the settings, save a patch of them, and ask a provider
  * whether its endpoint and key answer at all.
@@ -455,48 +484,63 @@ function installSettingsRoutes(
         }
         const wanted = String((body as { provider?: unknown } | null)?.provider ?? "qwen");
         const now = current();
+        // The key half of the answer, decided before any network call: a probe without a key could only
+        // report a 401 and leave the person guessing which of three places the key was supposed to be in.
+        const keyOf = (one: ProviderName) => keyNote(now, stored(), one);
+        // Every answer carries the config too, so the key line in the card repaints from the same read
+        // that produced the verdict: a variable set a minute ago shows up on this click, not on a reload.
+        const answer = (body: Record<string, unknown>): unknown => json(200, { ...body, config: publicSettings(now, stored()) });
         try {
           if (wanted === "qwen") {
+            const key = keyOf("qwen");
+            if (!key.found) return answer({ ok: false, provider: wanted, status: 0, detail: `${key.note}。` });
             const config = loadQwenConfig({
               apiKey: orUndefined(now.qwen.apiKey),
               baseUrl: orUndefined(now.qwen.baseUrl),
               model: orUndefined(now.qwen.model),
             });
-            return json(200, await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model));
+            const probe = await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model);
+            return answer({ ...probe, detail: `${key.note}；${probe.detail}` });
           }
           if (wanted === "openai-compatible") {
             const base = orUndefined(now.openaiCompatible.baseUrl);
-            if (!base) return json(200, { ok: false, provider: wanted, detail: "先填 Base URL，例如 http://127.0.0.1:7861/v1" });
+            if (!base) return answer({ ok: false, provider: wanted, detail: "先填 Base URL，例如 http://127.0.0.1:7861/v1" });
             const config = loadOpenAICompatibleConfig({
               apiKey: orUndefined(now.openaiCompatible.apiKey),
               baseUrl: base,
               model: orUndefined(now.openaiCompatible.model),
               allowNoKey: true,
             });
-            return json(200, await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model));
+            // This endpoint may take no key at all, so "no key" is a fact to report, not a reason to stop.
+            const key = keyOf("openai-compatible");
+            const probe = await probeModels(`${config.baseUrl}/models`, config.apiKey, wanted, config.model, true);
+            const lead = key.found ? key.note : `${key.note}（该端点可以不填）`;
+            return answer({ ...probe, detail: `${lead}；${probe.detail}` });
           }
           if (wanted === "cli") {
             // Free by construction: finding the CLI imports its package and stops. Nothing is generated,
             // so the button on the page can be pressed as often as someone wants.
             try {
               const location = await locateCli(now.cli, [HERE]);
-              return json(200, {
+              return answer({
                 ok: true,
                 provider: wanted,
                 detail: `找到了：${location.how}（工作目录 ${location.cwd}）。`,
               });
             } catch (err) {
-              return json(200, {
+              return answer({
                 ok: false,
                 provider: wanted,
                 detail: err instanceof CliError ? `${err.message} ${err.hint}` : err instanceof Error ? err.message : String(err),
               });
             }
           }
-          return json(200, {
+          // Whatever is left is the doubao card: report the key, then be honest about the provider.
+          const other = keyOf("doubao");
+          return answer({
             ok: false,
             provider: wanted,
-            detail: "豆包 Provider 目前只写了代码，未在真机验证，不提供连接测试。",
+            detail: `${other.note}；豆包 Provider 只写了代码，未在真机验证，不提供连接测试。`,
           });
         } catch (err) {
           return json(200, {
